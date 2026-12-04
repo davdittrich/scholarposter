@@ -34,7 +34,7 @@ class TestSummarizeViaAgy:
         mock_result.stderr = ""
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", return_value=mock_result):
-            text, usage = summarize_via_agy("input", "summarize this", timeout=30)
+            text, usage, _ = summarize_via_agy("input", "summarize this", timeout=30)
         assert text == "summary text"
         assert isinstance(usage, AgyUsage)
         assert usage.tokens_used > 0
@@ -43,7 +43,7 @@ class TestSummarizeViaAgy:
     def test_returns_none_when_agy_unavailable(self):
         from scholarposter.agy_client import summarize_via_agy
         with patch("scholarposter.agy_client.AGY_AVAILABLE", False):
-            text, usage = summarize_via_agy("input", "prompt", timeout=30)
+            text, usage, _ = summarize_via_agy("input", "prompt", timeout=30)
         assert text is None
         assert usage is None
 
@@ -55,7 +55,7 @@ class TestSummarizeViaAgy:
         mock_result.stderr = "error"
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", return_value=mock_result):
-            text, usage = summarize_via_agy("input", "prompt", timeout=30)
+            text, usage, _ = summarize_via_agy("input", "prompt", timeout=30)
         assert text is None
         assert usage is None
 
@@ -63,7 +63,7 @@ class TestSummarizeViaAgy:
         from scholarposter.agy_client import summarize_via_agy
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", side_effect=subprocess.TimeoutExpired("agy", 30)):
-            text, usage = summarize_via_agy("input", "prompt", timeout=30)
+            text, usage, _ = summarize_via_agy("input", "prompt", timeout=30)
         assert text is None
         assert usage is None
 
@@ -118,3 +118,49 @@ class TestLengthNote:
 
     def test_note_only_output_is_none(self):
         assert self._run("*(150 characters)*") is None
+
+
+class TestFailureReason:
+    """summarize_via_agy returns why it failed and never logs: summarize() owns the log."""
+
+    @staticmethod
+    def _run(*, available=True, run=None):
+        from loguru import logger
+        from scholarposter.agy_client import summarize_via_agy
+        messages = []
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            with patch("scholarposter.agy_client.AGY_AVAILABLE", available), \
+                 patch("subprocess.run", **(run or {})):
+                text, usage, reason = summarize_via_agy("input", "prompt", timeout=30)
+        finally:
+            logger.remove(lid)
+        assert (text, usage) == (None, None)
+        assert messages == []
+        return reason
+
+    def test_not_installed(self):
+        assert self._run(available=False) == "CLI not found on PATH"
+
+    def test_file_not_found_has_the_same_reason(self):
+        assert self._run(run={"side_effect": FileNotFoundError()}) == "CLI not found on PATH"
+
+    def test_timeout(self):
+        assert self._run(run={"side_effect": subprocess.TimeoutExpired("agy", 30)}) == "timed out after 30s"
+
+    def test_generic_error_names_the_class_only(self):
+        assert self._run(run={"side_effect": RuntimeError("secret prompt text")}) == "RuntimeError"
+
+    def test_nonzero_exit(self):
+        r = MagicMock(returncode=2, stdout="", stderr="bad flag")
+        assert self._run(run={"return_value": r}) == "exited 2: bad flag"
+
+    def test_empty_output(self):
+        r = MagicMock(returncode=0, stdout="*(150 characters)*", stderr="")
+        assert self._run(run={"return_value": r}) == "empty content"
+
+    def test_success_has_no_reason(self):
+        from scholarposter.agy_client import summarize_via_agy
+        r = MagicMock(returncode=0, stdout="ok", stderr="")
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), patch("subprocess.run", return_value=r):
+            assert summarize_via_agy("input", "prompt", timeout=30)[2] is None

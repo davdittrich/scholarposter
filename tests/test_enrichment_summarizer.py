@@ -42,7 +42,7 @@ class TestSummarizeAgyIntegration:
         config.agy.model = "gemini-3-flash-preview"
         usage = AgyUsage(tokens_used=100, cost_usd=0.00015, cost_currency="USD", is_estimated=False, cost_is_estimated=False)
         with patch("scholarposter.enrichment.summarizer.summarize_via_agy",
-                   return_value=("agy summary", usage)) as mock:
+                   return_value=("agy summary", usage, None)) as mock:
             text, backend, returned_usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500,
                                                       prompt="Sum:", config=config)
         assert text == "agy summary"
@@ -55,7 +55,7 @@ class TestSummarizeAgyIntegration:
     def test_agy_backend_returns_none_falls_through_to_lemonade(self) -> None:
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None, "x")),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="lemonade result"),
         ):
             text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500,
@@ -174,7 +174,7 @@ class TestSummarize:
         """When all backends return None, summarize() returns (None, None, None)."""
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None, "x")),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_ollama", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value=""),
@@ -187,7 +187,7 @@ class TestSummarize:
     def test_uses_preferred_backend_first(self) -> None:
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         usage = AgyUsage(tokens_used=50, cost_usd=0.0001, cost_currency="USD", is_estimated=True, cost_is_estimated=True)
-        with patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=("agy result", usage)):
+        with patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=("agy result", usage, None)):
             text, backend, returned_usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         assert text == "agy result"
         assert backend == "agy"
@@ -196,7 +196,7 @@ class TestSummarize:
     def test_falls_back_to_lemonade_when_agy_returns_none(self) -> None:
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None, "x")),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="lemonade result"),
         ):
             text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
@@ -207,7 +207,7 @@ class TestSummarize:
     def test_falls_back_to_extractive_when_all_llm_return_none(self) -> None:
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None, "x")),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_ollama", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="extractive result"),
@@ -259,7 +259,7 @@ class TestBackendsList:
         with (
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", side_effect=make("lemonade", results.get("lemonade"))),
             patch("scholarposter.enrichment.summarizer.summarize_ollama", side_effect=make("ollama", results.get("ollama"))),
-            patch("scholarposter.enrichment.summarizer.summarize_via_agy", side_effect=make("agy", (results.get("agy"), None))),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", side_effect=make("agy", (results.get("agy"), None, None))),
             patch("scholarposter.enrichment.summarizer.summarize_extractive", side_effect=make("extractive", results.get("extractive"))),
         ):
             out = summarize(MULTI_SENTENCE_TEXT, backends=backends, max_chars=500, prompt="Sum:", config=config)
@@ -295,7 +295,7 @@ class TestBackendsList:
         lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
         try:
             with patch("scholarposter.enrichment.summarizer.AGY_AVAILABLE", True), \
-                 patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)):
+                 patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None, "x")):
                 summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:",
                           config=SummarizationConfig(backends=["agy"]))
         finally:
@@ -308,7 +308,7 @@ class TestBackendsList:
         lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
         try:
             with patch("scholarposter.enrichment.summarizer.AGY_AVAILABLE", False), \
-                 patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)):
+                 patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None, "x")):
                 summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:",
                           config=SummarizationConfig(backends=["agy"]))
         finally:
@@ -354,7 +354,7 @@ class TestSummarizeFallbackLogging:
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         try:
             with (
-                patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
+                patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None, "x")),
                 patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="lemonade result"),
             ):
                 summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
@@ -798,3 +798,44 @@ class TestHeadClamp:
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_context_smaller_than_prompt_sends_no_text(self, backend: str) -> None:
         assert TestInputCappedToContext()._sent(backend, ctx=1) == ""
+
+
+class TestAgyFailureLogOwner:
+    """summarize() logs each agy failure once, in the shared 'Summarizer: <backend> failed' format."""
+
+    def _failures(self, *, available=True, run):
+        from loguru import logger
+        messages, lid = _warnings()
+        config = SummarizationConfig(backends=["agy"], max_chars=500)
+        try:
+            with patch("scholarposter.agy_client.AGY_AVAILABLE", available), \
+                 patch("subprocess.run", **run):
+                out = summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:", config=config)
+        finally:
+            logger.remove(lid)
+        assert out == (None, None, None)
+        return [m for m in messages if "agy" in m and "sending text" not in m]
+
+    def test_not_installed_logs_once(self) -> None:
+        assert self._failures(available=False, run={}) == ["Summarizer: agy failed: CLI not found on PATH"]
+
+    def test_file_not_found_logs_once(self) -> None:
+        assert self._failures(run={"side_effect": FileNotFoundError()}) == ["Summarizer: agy failed: CLI not found on PATH"]
+
+    def test_timeout_logs_once(self) -> None:
+        got = self._failures(run={"side_effect": subprocess.TimeoutExpired("agy", 1)})
+        assert got == [f"Summarizer: agy failed: timed out after {SummarizationConfig().agy.timeout_seconds}s"]
+
+    def test_success_logs_no_failure(self) -> None:
+        from unittest.mock import MagicMock
+        from loguru import logger
+        messages, lid = _warnings()
+        config = SummarizationConfig(backends=["agy"], max_chars=500)
+        try:
+            with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+                 patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="ok", stderr="")):
+                out = summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:", config=config)
+        finally:
+            logger.remove(lid)
+        assert out[:2] == ("ok", "agy")
+        assert not any("failed" in m for m in messages), messages

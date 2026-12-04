@@ -12,9 +12,8 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 
-from loguru import logger
-
 AGY_AVAILABLE: bool = shutil.which("agy") is not None
+_NOT_FOUND = "CLI not found on PATH"
 _LENGTH_NOTE = re.compile(r"\s*\*?\(\d+\s+characters?\)\*?\s*$")
 
 
@@ -33,16 +32,15 @@ def summarize_via_agy(
     model: str = "",
     *,
     timeout: int,
-) -> tuple[str | None, AgyUsage | None]:
+) -> tuple[str | None, AgyUsage | None, str | None]:
     """Summarize text using agy CLI (--print mode).
 
-    Returns (response_text, usage) where usage is an AgyUsage or None.
-    Falls back to (None, None) if agy is not installed or any error occurs.
-    The summarizer fallback chain handles the None text case.
+    Returns (response_text, usage, reason). usage is an AgyUsage or None.
+    On any failure it returns (None, None, reason) and logs nothing:
+    summarize() logs the reason once through _fail and moves on.
     """
     if not AGY_AVAILABLE:
-        logger.warning("agy CLI not found on PATH")
-        return (None, None)
+        return (None, None, _NOT_FOUND)
 
     full_prompt = f"{prompt}\n\n{text}"
 
@@ -62,24 +60,21 @@ def summarize_via_agy(
                 cwd=tmpdir,
             )
     except subprocess.TimeoutExpired:
-        logger.warning(f"agy timed out after {timeout}s")
-        return (None, None)
+        return (None, None, f"timed out after {timeout}s")
     except FileNotFoundError:
-        logger.warning("agy CLI not found on PATH")
-        return (None, None)
+        return (None, None, _NOT_FOUND)
     except Exception as e:
-        logger.warning(f"agy error: {e}")
-        return (None, None)
+        # Class name only: str(e) can carry the command line, which holds the text.
+        return (None, None, type(e).__name__)
 
     if result.returncode != 0:
-        logger.warning(f"agy exited {result.returncode}: {result.stderr.strip()[:200]}")
-        return (None, None)
+        return (None, None, f"exited {result.returncode}: {result.stderr.strip()[:200]}")
 
     # The prompt asks for "~150 characters", so the model may add a note such as
     # "*(152 characters)*" after the sentence.
     response = _LENGTH_NOTE.sub("", result.stdout.strip())
     if not response:
-        return (None, None)
+        return (None, None, "empty content")
 
     estimated_tokens = (len(full_prompt) + len(response)) // 4
     usage = AgyUsage(
@@ -89,7 +84,7 @@ def summarize_via_agy(
         is_estimated=True,
         cost_is_estimated=False,
     )
-    return (response, usage)
+    return (response, usage, None)
 
 
 __all__ = ["summarize_via_agy", "AGY_AVAILABLE", "AgyUsage"]

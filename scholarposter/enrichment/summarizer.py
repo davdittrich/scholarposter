@@ -330,12 +330,14 @@ def summarize(
         if b == "agy":
             if AGY_AVAILABLE:
                 logger.warning("Summarizer: sending text to cloud backend agy")
-            result, usage = summarize_via_agy(
+            result, usage, reason = summarize_via_agy(
                 text,
                 prompt=prompt,
                 model=config.agy.model,
                 timeout=config.agy.timeout_seconds,
             )
+            if not result:
+                _fail("agy", reason)
         elif b == "lemonade":
             result = summarize_lemonade(
                 _head(text, config.lemonade.ctx_size * _BYTES_PER_TOKEN - prompt_bytes),
