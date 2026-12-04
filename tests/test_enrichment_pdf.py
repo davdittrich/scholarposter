@@ -82,7 +82,7 @@ class TestExtractPdfMetadataRobustness:
         from unittest.mock import MagicMock, patch
         mock_doc = MagicMock()
         mock_doc.metadata = {"title": ["My Title"], "subject": ""}
-        with patch("scholarposter.enrichment.pdf.fitz.open", return_value=mock_doc):
+        with patch("scholarposter.enrichment.pdf.pymupdf.open", return_value=mock_doc):
             result = extract_pdf_metadata(b"fake")
         assert result.get("title") == "My Title"
 
@@ -91,7 +91,7 @@ class TestExtractPdfMetadataRobustness:
         from unittest.mock import MagicMock, patch
         mock_doc = MagicMock()
         mock_doc.metadata = {"title": None, "subject": ""}
-        with patch("scholarposter.enrichment.pdf.fitz.open", return_value=mock_doc):
+        with patch("scholarposter.enrichment.pdf.pymupdf.open", return_value=mock_doc):
             result = extract_pdf_metadata(b"fake")
         assert "title" not in result
 
@@ -100,7 +100,7 @@ class TestExtractPdfMetadataRobustness:
         from unittest.mock import MagicMock, patch
         mock_doc = MagicMock()
         mock_doc.metadata = {"title": [], "subject": ""}
-        with patch("scholarposter.enrichment.pdf.fitz.open", return_value=mock_doc):
+        with patch("scholarposter.enrichment.pdf.pymupdf.open", return_value=mock_doc):
             result = extract_pdf_metadata(b"fake")
         assert "title" not in result
 
@@ -109,6 +109,6 @@ class TestExtractPdfMetadataRobustness:
         from unittest.mock import MagicMock, patch
         mock_doc = MagicMock()
         mock_doc.metadata = {"title": ["Bracketed Title"], "subject": ""}
-        with patch("scholarposter.enrichment.pdf.fitz.open", return_value=mock_doc):
+        with patch("scholarposter.enrichment.pdf.pymupdf.open", return_value=mock_doc):
             result = extract_pdf_metadata(b"fake")
         assert "[" not in result.get("title", "")

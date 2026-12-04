@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-import fitz  # PyMuPDF
+import pymupdf
 import pymupdf4llm
 
 
@@ -16,7 +16,7 @@ def extract_pdf_metadata(pdf_bytes: bytes) -> dict:
     if not pdf_bytes:
         return {}
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     except Exception:
         return {}
 
@@ -50,7 +50,7 @@ def extract_pdf_text(pdf_bytes: bytes, max_pages: int = 20) -> Optional[str]:
     if not pdf_bytes:
         return None
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         page_count = len(doc)
         if page_count == 0:
             return None
