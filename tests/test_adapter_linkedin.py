@@ -99,6 +99,29 @@ class TestLinkedInAdapter:
             result = adapter.post(post)
         assert result.status == PostStatus.POSTED
 
+class TestCommentaryEscaping:
+    """mastodon-kd0: LinkedIn cuts commentary at an unescaped little-text character."""
+
+    def _commentary(self, text):
+        adapter = LinkedInAdapter(
+            access_token="[REDACTED:API key param]", owner_urn="urn:li:person:test",
+        )
+        post = UnifiedPost(
+            source_id="1", text=text, source_url="https://x.com/1",
+            created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+        )
+        return adapter._build_payload(post, image_urn=None)["commentary"]
+
+    def test_reserved_characters_are_escaped(self):
+        out = self._commentary("shim (delegate-agy) a_b [x] {y} <z> p|q *s* ~t~ @u back\\slash")
+        assert out == (
+            "shim \\(delegate-agy\\) a\\_b \\[x\\] \\{y\\} \\<z\\> p\\|q \\*s\\* \\~t\\~ \\@u back\\\\slash"
+        )
+
+    def test_hashtag_stays_plain(self):
+        assert self._commentary("over #Antigravity #cli") == "over #Antigravity #cli"
+
+
 class TestCardDescriptionInPayload:
     """FR-20c, FR-34a: summary in article card, not in text."""
 

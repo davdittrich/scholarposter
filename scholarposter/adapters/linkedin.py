@@ -1,6 +1,7 @@
 """LinkedIn adapter for scholarposter using the Community Management API."""
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -15,6 +16,8 @@ from scholarposter.models import PostResult, PostStatus, UnifiedPost
 _API_BASE = "https://api.linkedin.com"
 _LI_VERSION = "202603"
 _LI_MAX_CHARS = 3000
+# LinkedIn parses commentary as "little text"; an unescaped one of these cuts the post body there. `#` stays plain so hashtags link.
+_LITTLE_TEXT_RESERVED = re.compile(r"[|{}@\[\]()<>\\*_~]")
 
 
 class LinkedInAdapter(BaseAdapter):
@@ -177,7 +180,7 @@ class LinkedInAdapter(BaseAdapter):
             text = text[:_LI_MAX_CHARS - 1] + "…"
         payload: dict[str, Any] = {
             "author": self._owner,
-            "commentary": text,
+            "commentary": _LITTLE_TEXT_RESERVED.sub(r"\\\g<0>", text),
             "visibility": "PUBLIC",
             "distribution": {
                 "feedDistribution": "MAIN_FEED",
