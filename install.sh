@@ -65,6 +65,8 @@ fi
 # ── Install package ────────────────────────────────────────────────────────────
 echo "  Installing dependencies (this may take a minute)..."
 "$VENV/bin/pip" install --upgrade --quiet -e "$DEST_DIR"
+# The extractive backend needs the nltk tokenizer data; pip does not install it.
+"$VENV/bin/python" -m nltk.downloader -q -d "$VENV/nltk_data" punkt_tab
 
 # ── Make command available on PATH ────────────────────────────────────────────
 SYMLINK_DIR="$HOME/.local/bin"
