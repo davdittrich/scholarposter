@@ -14,7 +14,7 @@ fetching Crossref abstracts, and building link cards automatically.
 - **Cross-post** to Bluesky and LinkedIn with DOI metadata, link cards, and media attachments
 - **Thread** long posts on Bluesky (grapheme-safe, AT Protocol compliant)
 - **Filter** by hashtag, content type, or reblog status per platform
-- **Summarize** shared papers into link card descriptions via Gemini, Lemonade, Ollama, or extractive fallback
+- **Summarize** shared papers into link card descriptions via Lemonade, Ollama, agy (cloud), or extractive fallback
 - **Export** a BibTeX bibliography that grows automatically with each paper you share
 - **Enrich** any URL from the terminal — DOI, title, abstract, summary
 - **Discover** new papers matching your interests via OpenAlex
@@ -260,8 +260,9 @@ same files regardless of working directory.
 ## Summarization
 
 scholarposter generates a one-sentence summary (~150 characters) and places it in the
-link card description on Bluesky and LinkedIn — not in the post text. Four backends
-fall back in order: `gemini → lemonade → ollama → extractive`.
+link card description on Bluesky and LinkedIn — not in the post text. The default
+`backends` list tries `lemonade → ollama → agy → extractive`. `agy` sends the text to a
+cloud service when both local backends fail: remove `"agy"` from `backends` to stay local.
 
 A three-tiered priority determines each card's description: DOI-enriched links use
 the Crossref abstract; file links (PDFs) use the AI summary; web pages use the OG
@@ -281,7 +282,7 @@ crontab -e
 */30 * * * * /home/user/scholarposter/.venv/bin/scholarposter run --config /home/user/scholarposter/config.toml >> /home/user/scholarposter/scholarposter.log 2>&1
 ```
 
-Gemini and Lemonade require a `PATH` line at the top of your crontab:
+`agy` and Lemonade require a `PATH` line at the top of your crontab:
 
 ```
 PATH=/usr/local/bin:/usr/bin:/bin:/home/user/.local/bin
@@ -318,7 +319,7 @@ scholarposter/
 ├── state.py                # JSON state/cache, file locking, bibliography
 ├── collector.py            # Mastodon toot fetching and HTML→text parsing
 ├── filters.py              # Hashtag/content-type filtering, hashtag rules
-├── gemini_client.py        # Agy CLI subprocess backend for summarization
+├── agy_client.py           # agy CLI subprocess backend for summarization
 ├── bibliography.py         # BibTeX and Markdown export formatting
 ├── discovery/              # OpenAlex citation graph discovery
 │   ├── __init__.py         #   CandidatePaper dataclass

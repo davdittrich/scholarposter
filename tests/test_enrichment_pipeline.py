@@ -538,7 +538,7 @@ class TestStage5GuardAmendment:
         """Summarization must run when body_text is None but crossref_abstract is set."""
         cfg = EnrichmentConfig(
             crossref=CrossrefConfig(enabled=True, etiquette_email="test@example.com"),
-            summarization=SummarizationConfig(enabled=True, backend="extractive"),
+            summarization=SummarizationConfig(enabled=True, backends=["extractive"]),
             url_unshorten=UrlUnshortenConfig(enabled=False),
         )
         pipeline = EnrichmentPipeline(config=cfg, cache=state)
@@ -620,14 +620,14 @@ class TestEnrichmentMetadataFields:
 
     def test_llm_usage_populated_after_summarization(self, state):
         """link.llm_tokens/cost must be set after Stage 5 if usage info available."""
-        from scholarposter.gemini_client import GeminiUsage
+        from scholarposter.agy_client import AgyUsage
         cfg = EnrichmentConfig(
             crossref=CrossrefConfig(enabled=False),
-            summarization=SummarizationConfig(enabled=True, backend="gemini"),
+            summarization=SummarizationConfig(enabled=True, backends=["agy", "lemonade", "ollama", "extractive"]),
             url_unshorten=UrlUnshortenConfig(enabled=False),
         )
         pipeline = EnrichmentPipeline(config=cfg, cache=state)
-        usage = GeminiUsage(tokens_used=123, cost_usd=0.00045, cost_currency="USD",
+        usage = AgyUsage(tokens_used=123, cost_usd=0.00045, cost_currency="USD",
                            is_estimated=False, cost_is_estimated=True)
 
         with (
@@ -639,12 +639,12 @@ class TestEnrichmentMetadataFields:
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value="body"),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
             patch("scholarposter.enrichment.pipeline.summarize",
-                  return_value=("A summary.", "gemini", usage)),
+                  return_value=("A summary.", "agy", usage)),
         ):
             post = make_post(urls=["https://example.com/p"])
             result = pipeline.enrich(post)
             link = result.links[0]
-            assert link.llm_backend_used == "gemini"
+            assert link.llm_backend_used == "agy"
             assert link.llm_tokens == 123
             assert link.llm_cost_usd == 0.00045
             assert link.llm_cost_currency == "USD"
@@ -655,7 +655,7 @@ class TestEnrichmentMetadataFields:
         """link.llm_backend_used must be set to the backend name after Stage 5."""
         cfg = EnrichmentConfig(
             crossref=CrossrefConfig(enabled=False),
-            summarization=SummarizationConfig(enabled=True, backend="extractive"),
+            summarization=SummarizationConfig(enabled=True, backends=["extractive"]),
             url_unshorten=UrlUnshortenConfig(enabled=False),
         )
         pipeline = EnrichmentPipeline(config=cfg, cache=state)

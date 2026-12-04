@@ -9,7 +9,7 @@ import pytest
 import respx
 
 from scholarposter.config import SummarizationConfig
-from scholarposter.gemini_client import summarize_via_gemini, GeminiUsage
+from scholarposter.agy_client import summarize_via_agy, AgyUsage
 from scholarposter.enrichment.summarizer import (
     summarize_lemonade,
     summarize_ollama,
@@ -34,39 +34,39 @@ MULTI_SENTENCE_TEXT = (
 )
 
 
-class TestSummarizeGeminiIntegration:
-    """Tests that summarize() correctly delegates to summarize_via_gemini."""
+class TestSummarizeAgyIntegration:
+    """Tests that summarize() correctly delegates to summarize_via_agy."""
 
-    def test_gemini_backend_calls_summarize_via_gemini(self) -> None:
-        config = SummarizationConfig(backend="gemini", max_chars=500)
-        config.gemini.model = "gemini-3-flash-preview"
-        usage = GeminiUsage(tokens_used=100, cost_usd=0.00015, cost_currency="USD", is_estimated=False, cost_is_estimated=False)
-        with patch("scholarposter.enrichment.summarizer.summarize_via_gemini",
-                   return_value=("gemini summary", usage)) as mock:
-            text, backend, returned_usage = summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500,
+    def test_agy_backend_calls_summarize_via_agy(self) -> None:
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
+        config.agy.model = "gemini-3-flash-preview"
+        usage = AgyUsage(tokens_used=100, cost_usd=0.00015, cost_currency="USD", is_estimated=False, cost_is_estimated=False)
+        with patch("scholarposter.enrichment.summarizer.summarize_via_agy",
+                   return_value=("agy summary", usage)) as mock:
+            text, backend, returned_usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500,
                                                       prompt="Sum:", config=config)
-        assert text == "gemini summary"
-        assert backend == "gemini"
+        assert text == "agy summary"
+        assert backend == "agy"
         assert returned_usage == usage
         mock.assert_called_once()
         call_kwargs = mock.call_args
         assert call_kwargs[1]["model"] == "gemini-3-flash-preview"
 
-    def test_gemini_backend_returns_none_falls_through_to_lemonade(self) -> None:
-        config = SummarizationConfig(backend="gemini", max_chars=500)
+    def test_agy_backend_returns_none_falls_through_to_lemonade(self) -> None:
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_gemini", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="lemonade result"),
         ):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500,
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500,
                                              prompt="Sum:", config=config)
         assert text == "lemonade result"
         assert backend == "lemonade"
         assert usage is None
 
-    def test_gemini_model_empty_by_default(self) -> None:
-        config = SummarizationConfig(backend="gemini", max_chars=500)
-        assert config.gemini.model == ""
+    def test_agy_model_empty_by_default(self) -> None:
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
+        assert config.agy.model == ""
 
 
 class TestSummarizeOllama:
@@ -156,104 +156,156 @@ class TestSummarizeExtractive:
 class TestSummarize:
     def test_returns_tuple(self) -> None:
         """summarize() returns a 3-tuple (text, backend_name, usage)."""
-        config = SummarizationConfig(backend="extractive", max_chars=500)
+        config = SummarizationConfig(backends=["extractive"], max_chars=500)
         with patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="some text"):
-            result = summarize(MULTI_SENTENCE_TEXT, backend="extractive", max_chars=500, prompt="Sum:", config=config)
+            result = summarize(MULTI_SENTENCE_TEXT, backends=["extractive"], max_chars=500, prompt="Sum:", config=config)
         assert isinstance(result, tuple)
         assert len(result) == 3
 
     def test_returns_none_when_all_backends_fail(self) -> None:
         """When all backends return None, summarize() returns (None, None, None)."""
-        config = SummarizationConfig(backend="gemini", max_chars=500)
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_gemini", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_ollama", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value=""),
         ):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500, prompt="Sum:", config=config)
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         assert text is None
         assert backend is None
         assert usage is None
 
     def test_uses_preferred_backend_first(self) -> None:
-        config = SummarizationConfig(backend="gemini", max_chars=500)
-        usage = GeminiUsage(tokens_used=50, cost_usd=0.0001, cost_currency="USD", is_estimated=True, cost_is_estimated=True)
-        with patch("scholarposter.enrichment.summarizer.summarize_via_gemini", return_value=("gemini result", usage)):
-            text, backend, returned_usage = summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500, prompt="Sum:", config=config)
-        assert text == "gemini result"
-        assert backend == "gemini"
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
+        usage = AgyUsage(tokens_used=50, cost_usd=0.0001, cost_currency="USD", is_estimated=True, cost_is_estimated=True)
+        with patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=("agy result", usage)):
+            text, backend, returned_usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
+        assert text == "agy result"
+        assert backend == "agy"
         assert returned_usage == usage
 
-    def test_falls_back_to_lemonade_when_gemini_returns_none(self) -> None:
-        config = SummarizationConfig(backend="gemini", max_chars=500)
+    def test_falls_back_to_lemonade_when_agy_returns_none(self) -> None:
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_gemini", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="lemonade result"),
         ):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500, prompt="Sum:", config=config)
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         assert text == "lemonade result"
         assert backend == "lemonade"
         assert usage is None
 
     def test_falls_back_to_extractive_when_all_llm_return_none(self) -> None:
-        config = SummarizationConfig(backend="gemini", max_chars=500)
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         with (
-            patch("scholarposter.enrichment.summarizer.summarize_via_gemini", return_value=(None, None)),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_ollama", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="extractive result"),
         ):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500, prompt="Sum:", config=config)
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         assert text == "extractive result"
         assert backend == "extractive"
         assert usage is None
 
     def test_truncates_to_max_chars(self) -> None:
-        config = SummarizationConfig(backend="extractive", max_chars=10)
+        config = SummarizationConfig(backends=["extractive"], max_chars=10)
         with patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="A" * 100):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="extractive", max_chars=10, prompt="Sum:", config=config)
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["extractive"], max_chars=10, prompt="Sum:", config=config)
         assert len(text) <= 10
         assert usage is None
 
     def test_extractive_backend_direct(self) -> None:
-        config = SummarizationConfig(backend="extractive", max_chars=500)
+        config = SummarizationConfig(backends=["extractive"], max_chars=500)
         with patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="extractive summary"):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="extractive", max_chars=500, prompt="Sum:", config=config)
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["extractive"], max_chars=500, prompt="Sum:", config=config)
         assert text == "extractive summary"
         assert backend == "extractive"
         assert usage is None
 
     def test_ollama_backend_direct(self) -> None:
-        config = SummarizationConfig(backend="ollama", max_chars=500)
+        config = SummarizationConfig(backends=["ollama", "extractive"], max_chars=500)
         with patch("scholarposter.enrichment.summarizer.summarize_ollama", return_value="ollama summary"):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="ollama", max_chars=500, prompt="Sum:", config=config)
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         assert text == "ollama summary"
         assert backend == "ollama"
         assert usage is None
 
 
-class TestBuildBackendOrder:
-    """Tests for _build_backend_order (no wrap-around behavior)."""
+class TestBackendsList:
+    """summarize() walks the user's backends list in order."""
 
-    def test_build_backend_order_ollama_no_gemini(self) -> None:
-        from scholarposter.enrichment.summarizer import _build_backend_order
-        # ollama preferred: only ollama + extractive, no wrap to gemini
-        assert _build_backend_order("ollama") == ["ollama", "extractive"]
+    ALL = ["lemonade", "ollama", "agy", "extractive"]
 
-    def test_build_backend_order_extractive_no_fallback(self) -> None:
-        from scholarposter.enrichment.summarizer import _build_backend_order
-        # extractive is last: no backends after it
-        assert _build_backend_order("extractive") == ["extractive"]
+    def _run(self, backends, results):
+        config = SummarizationConfig(backends=backends, max_chars=500)
+        calls = []
 
-    def test_build_backend_order_gemini_full_chain(self) -> None:
-        from scholarposter.enrichment.summarizer import _build_backend_order
-        # gemini is first: full chain including lemonade
-        assert _build_backend_order("gemini") == ["gemini", "lemonade", "ollama", "extractive"]
+        def make(name, ret):
+            def f(*a, **k):
+                calls.append(name)
+                return ret
+            return f
 
-    def test_build_backend_order_lemonade(self) -> None:
-        from scholarposter.enrichment.summarizer import _build_backend_order
-        assert _build_backend_order("lemonade") == ["lemonade", "ollama", "extractive"]
+        with (
+            patch("scholarposter.enrichment.summarizer.summarize_lemonade", side_effect=make("lemonade", results.get("lemonade"))),
+            patch("scholarposter.enrichment.summarizer.summarize_ollama", side_effect=make("ollama", results.get("ollama"))),
+            patch("scholarposter.enrichment.summarizer.summarize_via_agy", side_effect=make("agy", (results.get("agy"), None))),
+            patch("scholarposter.enrichment.summarizer.summarize_extractive", side_effect=make("extractive", results.get("extractive"))),
+        ):
+            out = summarize(MULTI_SENTENCE_TEXT, backends=backends, max_chars=500, prompt="Sum:", config=config)
+        return out, calls
+
+    def test_calls_every_listed_backend_in_order_until_one_answers(self) -> None:
+        out, calls = self._run(self.ALL, {})
+        assert calls == self.ALL
+        assert out == (None, None, None)
+
+    def test_first_answer_stops_the_walk(self) -> None:
+        out, calls = self._run(self.ALL, {"ollama": "local summary"})
+        assert calls == ["lemonade", "ollama"]
+        assert out[:2] == ("local summary", "ollama")
+
+    def test_local_only_list_never_calls_agy(self) -> None:
+        _, calls = self._run(["lemonade", "ollama", "extractive"], {})
+        assert "agy" not in calls
+        assert calls == ["lemonade", "ollama", "extractive"]
+
+    def test_list_order_is_the_user_order(self) -> None:
+        _, calls = self._run(["extractive", "ollama"], {})
+        assert calls == ["extractive", "ollama"]
+
+    def test_empty_list_returns_nothing_and_calls_nothing(self) -> None:
+        out, calls = self._run([], {})
+        assert calls == []
+        assert out == (None, None, None)
+
+    def test_agy_step_warns_before_sending_text(self) -> None:
+        from loguru import logger
+        messages = []
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            with patch("scholarposter.enrichment.summarizer.AGY_AVAILABLE", True), \
+                 patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)):
+                summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:",
+                          config=SummarizationConfig(backends=["agy"]))
+        finally:
+            logger.remove(lid)
+        assert any("sending text to cloud backend agy" in m for m in messages), messages
+
+    def test_no_cloud_warning_when_agy_is_not_installed(self) -> None:
+        from loguru import logger
+        messages = []
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            with patch("scholarposter.enrichment.summarizer.AGY_AVAILABLE", False), \
+                 patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)):
+                summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:",
+                          config=SummarizationConfig(backends=["agy"]))
+        finally:
+            logger.remove(lid)
+        assert not any("sending text to cloud" in m for m in messages), messages
 
 
 class TestCollectSentencesBoundary:
@@ -285,13 +337,13 @@ class TestSummarizeFallbackLogging:
         from loguru import logger
         messages = []
         lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
-        config = SummarizationConfig(backend="gemini", max_chars=500)
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         try:
             with (
-                patch("scholarposter.enrichment.summarizer.summarize_via_gemini", return_value=(None, None)),
+                patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=(None, None)),
                 patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="lemonade result"),
             ):
-                summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500, prompt="Sum:", config=config)
+                summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         finally:
             logger.remove(lid)
         assert any("lemonade" in m for m in messages), f"Expected fallback warning mentioning 'lemonade', got: {messages}"
@@ -300,23 +352,23 @@ class TestSummarizeFallbackLogging:
         from loguru import logger
         messages = []
         lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
-        config = SummarizationConfig(backend="gemini", max_chars=500)
+        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         try:
-            with patch("scholarposter.enrichment.summarizer.summarize_via_gemini", return_value=("gemini result", None)):
-                summarize(MULTI_SENTENCE_TEXT, backend="gemini", max_chars=500, prompt="Sum:", config=config)
+            with patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=("agy result", None)):
+                summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         finally:
             logger.remove(lid)
         assert not any("falling back" in m for m in messages), f"Unexpected fallback warning: {messages}"
 
     def test_summarize_backend_name_comes_from_actual_used_backend(self) -> None:
         """Backend name in tuple must reflect actual backend used (fallback case)."""
-        config = SummarizationConfig(backend="lemonade", max_chars=500)
+        config = SummarizationConfig(backends=["lemonade", "ollama", "extractive"], max_chars=500)
         with (
             patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_ollama", return_value=None),
             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext result"),
         ):
-            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backend="lemonade", max_chars=500, prompt="Sum:", config=config)
+            text, backend, usage = summarize(MULTI_SENTENCE_TEXT, backends=["lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         assert text == "ext result"
         assert backend == "extractive"  # must reflect actual backend, not requested backend
 
@@ -381,9 +433,9 @@ class TestSummarizeLemonade:
         assert result == "cached-model"
         _mod._cached_lemonade_model = None
 
-    def test_config_accepts_lemonade_backend(self) -> None:
-        cfg = SummarizationConfig(backend="lemonade")
-        assert cfg.backend == "lemonade"
+    def test_config_accepts_lemonade_in_backends(self) -> None:
+        cfg = SummarizationConfig(backends=["lemonade", "ollama", "extractive"])
+        assert cfg.backends[0] == "lemonade"
         assert cfg.lemonade.host == "http://127.0.0.1:8000"
         assert cfg.lemonade.ctx_size == 8192
         assert cfg.lemonade.load_timeout_seconds == 180
@@ -522,7 +574,7 @@ class TestStdinSafety:
         huge = "A" * (_MAX_STDIN_BYTES + 10_000)
         # Should not crash — extractive handles truncated input
         text, backend, usage = summarize(
-            huge, backend="extractive", max_chars=150,
+            huge, backends=["extractive"], max_chars=150,
             prompt="test", config=SummarizationConfig(),
         )
         # result may be None (too few sentences after truncation) or a string

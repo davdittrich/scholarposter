@@ -4,7 +4,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 from typing import Literal, Optional
-from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator, model_validator
 
 
 class ConfigError(Exception):
@@ -41,7 +41,15 @@ class PlatformConfig(BaseModel):
     hashtag_rules: list[HashtagRule] = []
 
 
-class GeminiSummarizationConfig(BaseModel):
+SummarizerBackend = Literal["lemonade", "ollama", "agy", "extractive"]
+
+_OLD_SUMMARIZATION_KEYS_MESSAGE = (
+    "[enrichment.summarization]: 'backend' is now 'backends' (a list, for example "
+    '["lemonade", "ollama", "agy", "extractive"]) and the \'gemini\' table is now \'agy\''
+)
+
+
+class AgySummarizationConfig(BaseModel):
     model: str = ""  # empty = CLI default; e.g. "gemini-3-flash-preview"
     timeout_seconds: int = 30
 
@@ -80,17 +88,32 @@ class ExtractiveSummarizationConfig(BaseModel):
 
 class SummarizationConfig(BaseModel):
     enabled: bool = True
-    backend: Literal["gemini", "lemonade", "ollama", "extractive"] = "extractive"
+    backends: list[SummarizerBackend] = ["lemonade", "ollama", "agy", "extractive"]
     max_chars: int = 150
     prompt: str = (
         "Summarize the key finding of this academic paper/article "
         "in one sentence (~150 characters) for a social media link card. "
         "Be precise and specific."
     )
-    gemini: GeminiSummarizationConfig = GeminiSummarizationConfig()
     lemonade: LemonadeSummarizationConfig = LemonadeSummarizationConfig()
     ollama: OllamaSummarizationConfig = OllamaSummarizationConfig()
+    agy: AgySummarizationConfig = AgySummarizationConfig()
     extractive: ExtractiveSummarizationConfig = ExtractiveSummarizationConfig()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_old_keys(cls, data):
+        # A silent rename would give old `backend = "extractive"` users the default chain, which reaches cloud agy.
+        if isinstance(data, dict) and ("backend" in data or "gemini" in data):
+            raise ConfigError(_OLD_SUMMARIZATION_KEYS_MESSAGE)
+        return data
+
+    @field_validator("backends")
+    @classmethod
+    def _no_duplicate_backends(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError(f"duplicate entries in backends: {v}")
+        return v
 
 
 class CrossrefConfig(BaseModel):

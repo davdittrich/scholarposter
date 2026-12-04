@@ -64,11 +64,11 @@ timeout_seconds = 5
 
 [enrichment.summarization]
 enabled = true
-backend = "gemini"
+backends = ["agy", "ollama", "extractive"]
 max_chars = 500
 prompt = "Summarize this academic paper."
 
-[enrichment.summarization.gemini]
+[enrichment.summarization.agy]
 timeout_seconds = 30
 
 [enrichment.summarization.ollama]
@@ -182,8 +182,8 @@ class TestFullConfig:
         cfg = load_config(full_config_file)
         s = cfg.enrichment.summarization
         assert s.enabled is True
-        assert s.backend == "gemini"
-        assert s.gemini.timeout_seconds == 30
+        assert s.backends == ["agy", "ollama", "extractive"]
+        assert s.agy.timeout_seconds == 30
         assert s.ollama.model == "gemma3:9b"
 
     def test_notifications_config(self, full_config_file):
@@ -249,22 +249,53 @@ class TestPlatformConfigValidation:
 
 
 class TestSummarizationConfigValidation:
-    def test_invalid_backend_raises_validation_error(self):
+    def test_default_chain(self):
+        assert SummarizationConfig().backends == ["lemonade", "ollama", "agy", "extractive"]
+
+    def test_unknown_backend_raises_validation_error(self):
         from pydantic import ValidationError
         with pytest.raises(ValidationError):
-            SummarizationConfig(backend="typo")
+            SummarizationConfig(backends=["typo"])
 
-    def test_valid_backend_gemini(self):
-        s = SummarizationConfig(backend="gemini")
-        assert s.backend == "gemini"
+    def test_gemini_is_no_longer_a_backend_name(self):
+        from pydantic import ValidationError
+        with pytest.raises(ValidationError):
+            SummarizationConfig(backends=["lemonade", "gemini"])
 
-    def test_valid_backend_ollama(self):
-        s = SummarizationConfig(backend="ollama")
-        assert s.backend == "ollama"
+    def test_duplicate_backends_raise_validation_error(self):
+        from pydantic import ValidationError
+        with pytest.raises(ValidationError):
+            SummarizationConfig(backends=["ollama", "ollama"])
 
-    def test_valid_backend_extractive(self):
-        s = SummarizationConfig(backend="extractive")
-        assert s.backend == "extractive"
+    def test_empty_list_is_valid(self):
+        assert SummarizationConfig(backends=[]).backends == []
+
+    def test_agy_config_defaults(self):
+        s = SummarizationConfig()
+        assert s.agy.model == ""
+        assert s.agy.timeout_seconds == 30
+
+
+class TestOldSummarizationKeysRejected:
+    def test_old_backend_key_raises_config_error(self):
+        from scholarposter.config import ConfigError
+        with pytest.raises(ConfigError, match="'backend' is now 'backends'"):
+            SummarizationConfig.model_validate({"backend": "extractive"})
+
+    def test_old_gemini_table_raises_config_error(self):
+        from scholarposter.config import ConfigError
+        with pytest.raises(ConfigError, match="'gemini' table is now 'agy'"):
+            SummarizationConfig.model_validate({"gemini": {"timeout_seconds": 30}})
+
+    def test_old_and_new_keys_together_raise_config_error(self):
+        from scholarposter.config import ConfigError
+        with pytest.raises(ConfigError):
+            SummarizationConfig.model_validate({"backend": "ollama", "backends": ["ollama"]})
+
+    def test_non_dict_input_does_not_crash_the_validator(self):
+        from pydantic import ValidationError
+        with pytest.raises(ValidationError):
+            SummarizationConfig.model_validate("not a dict")
 
 
 # ─── WU-1: New Config Models ─────────────────────────────────────────────────

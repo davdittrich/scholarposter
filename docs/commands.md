@@ -303,7 +303,7 @@ Each line in `audit.jsonl` is a JSON object with exactly 17 fields:
 | `status` | string | `"posted"`, `"failed"`, `"skipped"`, or `"dry_run"` |
 | `enrichment_path` | list[string] | Enrichment stages applied to the first link |
 | `pdf_stage_skipped` | bool | `true` when stage 2.5 skipped the PDF download (Crossref abstract was sufficient) |
-| `llm_backend_used` | string or null | Summarization backend used (`"gemini"`, `"lemonade"`, `"ollama"`, `"extractive"`); null when the toot had no link |
+| `llm_backend_used` | string or null | Summarization backend used (`"agy"`, `"lemonade"`, `"ollama"`, `"extractive"`; older rows can show `"gemini"`); null when the toot had no link |
 | `abstract_chars` | int or null | Character count of the Crossref abstract, when available |
 | `summary_chars` | int or null | Character count of the generated summary, when available |
 | `doi` | string or null | DOI of the first link, when resolved |

@@ -66,13 +66,9 @@ enabled = true
 
 [enrichment.summarization]
 enabled = true
-backend = "extractive"
+backends = ["lemonade", "ollama", "agy", "extractive"]  # tried in this order; the first answer wins. "agy" sends text to a cloud service: remove it to stay local
 max_chars = 150
 prompt = "Summarize the key finding of this academic paper/article in one sentence (~150 characters) for a social media link card. Be precise and specific."
-
-[enrichment.summarization.gemini]
-model = ""
-timeout_seconds = 30
 
 [enrichment.summarization.lemonade]
 model = ""
@@ -94,6 +90,10 @@ preferred_models = [
 [enrichment.summarization.ollama]
 model = "gemma3:9b"
 host = "http://localhost:11434"
+timeout_seconds = 30
+
+[enrichment.summarization.agy]
+model = ""  # e.g. "gemini-3-flash-preview"; empty = CLI default
 timeout_seconds = 30
 
 [enrichment.summarization.extractive]

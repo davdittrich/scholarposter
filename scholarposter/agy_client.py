@@ -1,7 +1,8 @@
 """Agy (Antigravity CLI) client for text summarization.
 
-Replaces the gemini-acp ACP/JSON-RPC backend with a simple subprocess call
-to `agy --print`. Public API is unchanged so callers need no modification.
+Runs `agy --print` as a subprocess, in an empty temporary working directory,
+with `--sandbox --mode plan`. agy is the Google Antigravity CLI: the text goes
+to a cloud service.
 """
 from __future__ import annotations
 
@@ -14,12 +15,9 @@ from loguru import logger
 
 AGY_AVAILABLE: bool = shutil.which("agy") is not None
 
-# Backward-compat alias so any code using ACP_AVAILABLE still works.
-ACP_AVAILABLE = AGY_AVAILABLE
-
 
 @dataclass
-class GeminiUsage:
+class AgyUsage:
     tokens_used: int
     cost_usd: float | None
     cost_currency: str | None
@@ -27,15 +25,15 @@ class GeminiUsage:
     cost_is_estimated: bool = False
 
 
-def summarize_via_gemini(
+def summarize_via_agy(
     text: str,
     prompt: str,
     model: str = "",
     timeout: int = 30,
-) -> tuple[str | None, GeminiUsage | None]:
+) -> tuple[str | None, AgyUsage | None]:
     """Summarize text using agy CLI (--print mode).
 
-    Returns (response_text, usage) where usage is a GeminiUsage or None.
+    Returns (response_text, usage) where usage is an AgyUsage or None.
     Falls back to (None, None) if agy is not installed or any error occurs.
     The summarizer fallback chain handles the None text case.
     """
@@ -45,11 +43,12 @@ def summarize_via_gemini(
 
     full_prompt = f"{prompt}\n\n{text}"
 
-    # --add-dir with a fresh tmpdir isolates this invocation from any
-    # concurrent interactive agy sessions, preventing conversation bleed.
+    # --add-dir with a fresh tmpdir isolates this invocation from concurrent
+    # interactive agy sessions. --add-dir does not restrict access, so cwd is
+    # the same empty dir; --sandbox and --mode plan limit what tools may do.
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cmd = ["agy", "--add-dir", tmpdir, "--print", full_prompt]
+            cmd = ["agy", "--add-dir", tmpdir, "--sandbox", "--mode", "plan", "--print", full_prompt]
             if model:
                 cmd.extend(["--model", model])
             result = subprocess.run(
@@ -57,6 +56,7 @@ def summarize_via_gemini(
                 capture_output=True,
                 text=True,
                 timeout=timeout,
+                cwd=tmpdir,
             )
     except subprocess.TimeoutExpired:
         logger.warning(f"agy timed out after {timeout}s")
@@ -77,7 +77,7 @@ def summarize_via_gemini(
         return (None, None)
 
     estimated_tokens = (len(full_prompt) + len(response)) // 4
-    usage = GeminiUsage(
+    usage = AgyUsage(
         tokens_used=estimated_tokens,
         cost_usd=None,
         cost_currency=None,
@@ -87,4 +87,4 @@ def summarize_via_gemini(
     return (response, usage)
 
 
-__all__ = ["summarize_via_gemini", "AGY_AVAILABLE", "ACP_AVAILABLE", "GeminiUsage"]
+__all__ = ["summarize_via_agy", "AGY_AVAILABLE", "AgyUsage"]

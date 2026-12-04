@@ -346,6 +346,30 @@ class TestT41RoundTrip:
         ScholarposterConfig.model_validate(parsed)  # must not raise
 
 
+    def test_root_config_toml_example_passes_validation(self):
+        """The root config.toml.example (not shipped as package data) loads too."""
+        from pathlib import Path
+        from scholarposter.config import ScholarposterConfig
+        root = Path(__file__).resolve().parent.parent / "config.toml.example"
+        ScholarposterConfig.model_validate(tomllib.loads(root.read_text()))
+
+class TestConfigUpdateOnOldSummarizationKeys:
+    def test_old_backend_key_does_not_break_config_update(self, tmp_path):
+        """config-update reads raw TOML, never load_config: an old key is left alone and the command exits 0."""
+        cfg = _cfg(tmp_path, (
+            '[mastodon]\n'
+            'instance = "https://mastodon.social"\n'
+            'credentials_file = "cred.secret"\n'
+            '\n'
+            '[enrichment.summarization]\n'
+            'backend = "extractive"\n'
+        ))
+        with _patch_example():
+            result = runner.invoke(app, ["config-update", "--config", str(cfg)])
+        assert result.exit_code == 0, result.output
+        assert 'backend = "extractive"' in cfg.read_text(encoding="utf-8")
+
+
 # ---------------------------------------------------------------------------
 # T-42: Cross-version idempotency — previously appended key not duplicated
 # ---------------------------------------------------------------------------

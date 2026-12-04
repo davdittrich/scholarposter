@@ -1,4 +1,4 @@
-"""Text summarization backends: Gemini ACP, Lemonade, Ollama, and extractive (sumy)."""
+"""Text summarization backends: Lemonade, Ollama, agy (cloud CLI), and extractive (sumy)."""
 from __future__ import annotations
 
 import re
@@ -16,7 +16,7 @@ from sumy.summarizers.kl import KLSummarizer
 from sumy.summarizers.lsa import LsaSummarizer
 
 from scholarposter.config import SummarizationConfig
-from scholarposter.gemini_client import summarize_via_gemini, GeminiUsage
+from scholarposter.agy_client import AGY_AVAILABLE, AgyUsage, summarize_via_agy
 
 _LANGUAGE = "english"
 # Minimum sentence count before extractive summarization is attempted
@@ -269,17 +269,17 @@ def summarize_extractive(
 
 def summarize(
     text: str,
-    backend: str,
+    backends: list[str],
     max_chars: int,
     prompt: str,
     config: SummarizationConfig,
-) -> tuple[Optional[str], Optional[str], Optional[GeminiUsage]]:
-    """Summarize text using the specified backend, with fallback chain.
+) -> tuple[Optional[str], Optional[str], Optional[AgyUsage]]:
+    """Summarize text with the backends in the given order.
 
-    Fallback order: gemini -> lemonade -> ollama -> extractive.
+    The first non-empty result wins. An empty list returns (None, None, None).
     Result is truncated to max_chars.
     Returns (text, backend_name, usage) where text is the summary (or None if all backends fail),
-    backend_name is the backend used, and usage is a GeminiUsage object (if gemini was used).
+    backend_name is the backend used, and usage is an AgyUsage object (if agy was used).
     """
     # FR-20d: truncate input to safe byte limit
     text_bytes = text.encode("utf-8")
@@ -288,20 +288,19 @@ def summarize(
 
     result: Optional[str] = None
     used_backend: Optional[str] = None
-    usage: Optional[GeminiUsage] = None
+    usage: Optional[AgyUsage] = None
 
-    # Try backends in order starting from the preferred one
-    backend_order = _build_backend_order(backend)
-
-    for i, b in enumerate(backend_order):
+    for i, b in enumerate(backends):
         if i > 0:
             logger.warning(f"Summarizer: falling back to {b}")
-        if b == "gemini":
-            result, usage = summarize_via_gemini(
+        if b == "agy":
+            if AGY_AVAILABLE:
+                logger.warning("Summarizer: sending text to cloud backend agy")
+            result, usage = summarize_via_agy(
                 text,
                 prompt=prompt,
-                model=config.gemini.model,
-                timeout=config.gemini.timeout_seconds,
+                model=config.agy.model,
+                timeout=config.agy.timeout_seconds,
             )
         elif b == "lemonade":
             result = summarize_lemonade(
@@ -338,12 +337,3 @@ def summarize(
         return (None, None, None)
 
     return (result[:max_chars], used_backend, usage)
-
-
-def _build_backend_order(preferred: str) -> list[str]:
-    """Return backend names starting with preferred, then the fallback sequence."""
-    all_backends = ["gemini", "lemonade", "ollama", "extractive"]
-    if preferred in all_backends:
-        idx = all_backends.index(preferred)
-        return all_backends[idx:]  # no wrap-around — only cheaper/simpler backends
-    return all_backends

@@ -1,0 +1,96 @@
+"""Tests for scholarposter.agy_client (agy subprocess backend)."""
+from __future__ import annotations
+
+from unittest.mock import patch, MagicMock
+import subprocess
+
+
+class TestPublicApi:
+    def test_summarize_via_agy_importable(self):
+        from scholarposter.agy_client import summarize_via_agy
+        assert callable(summarize_via_agy)
+
+    def test_agy_available_importable(self):
+        from scholarposter.agy_client import AGY_AVAILABLE
+        assert isinstance(AGY_AVAILABLE, bool)
+
+    def test_acp_available_removed(self):
+        import scholarposter.agy_client as m
+        assert not hasattr(m, "ACP_AVAILABLE")
+
+    def test_agy_usage_importable(self):
+        from scholarposter.agy_client import AgyUsage
+        u = AgyUsage(tokens_used=10, cost_usd=None, cost_currency=None)
+        assert u.tokens_used == 10
+        assert u.is_estimated is True
+
+
+class TestSummarizeViaAgy:
+    def test_returns_text_and_usage_on_success(self):
+        from scholarposter.agy_client import summarize_via_agy, AgyUsage
+        mock_result = MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "summary text"
+        mock_result.stderr = ""
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=mock_result):
+            text, usage = summarize_via_agy("input", "summarize this")
+        assert text == "summary text"
+        assert isinstance(usage, AgyUsage)
+        assert usage.tokens_used > 0
+        assert usage.is_estimated is True
+
+    def test_returns_none_when_agy_unavailable(self):
+        from scholarposter.agy_client import summarize_via_agy
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", False):
+            text, usage = summarize_via_agy("input", "prompt")
+        assert text is None
+        assert usage is None
+
+    def test_returns_none_on_nonzero_exit(self):
+        from scholarposter.agy_client import summarize_via_agy
+        mock_result = MagicMock()
+        mock_result.returncode = 1
+        mock_result.stdout = ""
+        mock_result.stderr = "error"
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=mock_result):
+            text, usage = summarize_via_agy("input", "prompt")
+        assert text is None
+        assert usage is None
+
+    def test_returns_none_on_timeout(self):
+        from scholarposter.agy_client import summarize_via_agy
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", side_effect=subprocess.TimeoutExpired("agy", 30)):
+            text, usage = summarize_via_agy("input", "prompt", timeout=30)
+        assert text is None
+        assert usage is None
+
+    def test_passes_model_flag_when_set(self):
+        from scholarposter.agy_client import summarize_via_agy
+        mock_result = MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "result"
+        mock_result.stderr = ""
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=mock_result) as mock_run:
+            summarize_via_agy("input", "prompt", model="gemini-2.5-flash")
+        cmd = mock_run.call_args[0][0]
+        assert "--model" in cmd
+        assert "gemini-2.5-flash" in cmd
+
+    def test_runs_sandboxed_with_cwd_in_add_dir(self):
+        from scholarposter.agy_client import summarize_via_agy
+        mock_result = MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "result"
+        mock_result.stderr = ""
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=mock_result) as mock_run:
+            summarize_via_agy("input", "prompt")
+        cmd = mock_run.call_args[0][0]
+        add_dir = cmd[cmd.index("--add-dir") + 1]
+        assert mock_run.call_args.kwargs["cwd"] == add_dir
+        assert "--sandbox" in cmd
+        assert cmd[cmd.index("--mode") + 1] == "plan"

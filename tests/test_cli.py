@@ -1146,3 +1146,40 @@ class TestRetryDryRunDoesNotWriteState:
 
         assert result.exit_code == 0
         mock_state.update_platform_state.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Rejected summarization config: one message, exit 1, no silent default chain
+# ---------------------------------------------------------------------------
+
+_OLD_KEY_TOML = _BASE_TOML + "\n[enrichment.summarization]\nbackend = \"extractive\"\n"
+_OLD_TABLE_TOML = _BASE_TOML + "\n[enrichment.summarization.gemini]\ntimeout_seconds = 30\n"
+_DUPLICATE_TOML = _BASE_TOML + "\n[enrichment.summarization]\nbackends = [\"ollama\", \"ollama\"]\n"
+_BROKEN_SYNTAX_TOML = _BASE_TOML + "\n[enrichment.summarization]\nbackends = [\"lemonade\", \"ollama\"\n"
+
+_COMMANDS = {
+    "run": ["run"],
+    "retry": ["retry", "--platform", "bluesky", "--toot-id", "1"],
+    "enrich": ["enrich", "https://example.org/x"],
+    "bibliography": ["bibliography"],
+    "discover": ["discover"],
+    "status": ["status"],
+    "config-validate": ["config", "validate"],
+}
+
+
+class TestRejectedSummarizationConfig:
+    @pytest.mark.parametrize("toml", [_OLD_KEY_TOML, _OLD_TABLE_TOML, _DUPLICATE_TOML, _BROKEN_SYNTAX_TOML],
+                             ids=["old-backend-key", "old-gemini-table", "duplicate-backends", "toml-syntax-error"])
+    @pytest.mark.parametrize("name", list(_COMMANDS))
+    def test_prints_config_error_and_exits_1(self, tmp_path, name, toml):
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(toml)
+        args = _COMMANDS[name]
+        with patch("scholarposter.cli.find_dotenv", return_value=""), \
+             patch("scholarposter.cli.EnrichmentPipeline") as pipeline:
+            result = runner.invoke(app, [args[0], "--config", str(config_file), *args[1:]])
+        assert result.exit_code == 1, result.output
+        assert "Config error:" in result.output
+        pipeline.assert_not_called()
+

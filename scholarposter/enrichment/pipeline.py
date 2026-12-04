@@ -110,7 +110,7 @@ class EnrichmentPipeline:
             try:
                 summary_text, backend_name, usage = summarize(
                     text=text_input,
-                    backend=self._cfg.summarization.backend,
+                    backends=self._cfg.summarization.backends,
                     max_chars=self._cfg.summarization.max_chars,
                     prompt=self._cfg.summarization.prompt,
                     config=self._cfg.summarization,

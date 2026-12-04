@@ -3,23 +3,37 @@
 When scholarposter finds a link in a toot, it fetches the page, extracts the main
 text, and generates a single-sentence summary (~150 characters) placed in the link
 card description field on Bluesky and LinkedIn, not appended to the post text. Four
-backends are available, tried in fallback order until one succeeds:
+backends are available. The default list tries them in this order until one succeeds:
 
 ```
-gemini → lemonade → ollama → extractive
+lemonade → ollama → agy → extractive
 ```
 
-Set your preferred starting backend in `config.toml`:
+The order is a list in `config.toml`. Remove an entry to skip that backend, or
+reorder the list:
 
 ```toml
 [enrichment.summarization]
-backend = "lemonade"   # "gemini", "lemonade", "ollama", or "extractive"
+backends = ["lemonade", "ollama", "agy", "extractive"]
 ```
 
-If the preferred backend fails (process not found, timeout, API error), the next
-one in the chain is tried automatically. Fallback only moves toward simpler
-backends — no wrap-around. If all fail, the card omits the summary; the post still
-goes through.
+If a backend fails (process not found, timeout, API error), the next one in the
+list is tried. If all fail, the card omits the summary; the post still goes
+through. An empty list `backends = []` summarizes nothing.
+
+> **Cloud warning.** The default list includes `agy`, which sends the page or paper
+> text (at most 50,000 bytes) to a cloud service when both local backends fail. The
+> summarizer logs a WARNING before each `agy` call. To stay local, remove `"agy"`:
+> `backends = ["lemonade", "ollama", "extractive"]`.
+
+### Upgrading from the `backend` key
+
+Older configs used a single `backend = "..."` key and an
+`[enrichment.summarization.gemini]` table. Both are now errors. Every command except
+`config-update` prints `Config error: ...` and exits 1 until you edit `config.toml`:
+`backend` becomes the list `backends`, and the `gemini` table becomes `agy`.
+`config-update` only appends new keys as comments and does not remove old ones. An
+unattended cron run fails at config load until you make the edit.
 
 ## How summaries appear
 
@@ -89,7 +103,7 @@ To use extractive exclusively:
 ```toml
 [enrichment.summarization]
 enabled = true
-backend = "extractive"
+backends = ["extractive"]
 
 [enrichment.summarization.extractive]
 max_sentences = 5
@@ -126,7 +140,7 @@ lemonade pull Qwen3-8B-GGUF
 
 ```toml
 [enrichment.summarization]
-backend = "lemonade"
+backends = ["lemonade", "ollama", "extractive"]
 
 [enrichment.summarization.lemonade]
 model = ""                              # auto-detect from server
@@ -211,10 +225,14 @@ curl http://127.0.0.1:8000/v1/models  # currently loaded
 
 ---
 
-## Gemini (cloud)
+## agy (cloud)
 
 scholarposter calls the [agy (Antigravity CLI)](https://github.com/davdittrich/agy)
-via `agy --print` for non-interactive summarization. No ACP/JSON-RPC layer required.
+via `agy --print` for non-interactive summarization. agy sends the text to a cloud
+service, where a Gemini model summarizes it. The call runs in an empty temporary
+directory with `--sandbox --mode plan`: the sandbox restricts terminal access and
+plan mode keeps agy from acting on the text. The page text still appears in the
+process list as an argument while the call runs.
 
 ### Install
 
@@ -226,8 +244,8 @@ agy --version
 
 ### Authenticate
 
-agy uses the same Google credentials as the Gemini CLI. Run any interactive `agy`
-session once to complete OAuth if needed.
+agy signs in with your Google account. Run any interactive `agy` session once to
+complete OAuth if needed.
 
 Verify the CLI is on your PATH:
 
@@ -238,16 +256,16 @@ which agy
 ### Verify
 
 ```bash
-echo "The sky is blue because of Rayleigh scattering." | gemini -p "Summarize in one sentence."
+agy --print "Summarize in one sentence: The sky is blue because of Rayleigh scattering."
 ```
 
 ### Configure in `config.toml`
 
 ```toml
 [enrichment.summarization]
-backend = "gemini"
+backends = ["agy", "extractive"]
 
-[enrichment.summarization.gemini]
+[enrichment.summarization.agy]
 model = "gemini-3-flash-preview"   # fast and cheap; or "" for CLI default
 timeout_seconds = 30
 ```
@@ -262,9 +280,8 @@ timeout_seconds = 30
 
 ### Graceful degradation
 
-If the ACP library is not installed or the `gemini` binary is not on PATH, the
-Gemini backend silently returns `None` and the fallback chain continues to Lemonade,
-then Ollama, then extractive. No crash — just a log message at DEBUG level.
+If the `agy` binary is not on PATH, the agy backend logs a WARNING, returns `None`,
+and the list continues to the next entry. No crash.
 
 ---
 
@@ -298,7 +315,7 @@ curl http://localhost:11434/api/generate \
 
 ```toml
 [enrichment.summarization]
-backend = "ollama"
+backends = ["ollama", "extractive"]
 
 [enrichment.summarization.ollama]
 model = "gemma3:9b"
@@ -313,7 +330,7 @@ ensure port 11434 is reachable.
 
 ## Custom prompt
 
-The summarization prompt applies to all LLM backends (Gemini, Lemonade, Ollama).
+The summarization prompt applies to all LLM backends (agy, Lemonade, Ollama).
 It is sent as the system prompt; the article text follows as the user input.
 
 ```toml
@@ -329,12 +346,12 @@ rather than generative text.
 
 ## Cron PATH fix
 
-Cron runs with a minimal PATH. If `gemini` or `lemonade` is not in `/usr/bin` or
+Cron runs with a minimal PATH. If `agy` or `lemonade` is not in `/usr/bin` or
 `/bin`, cron will not find it. Add a PATH line at the top of your crontab:
 
 ```
 PATH=/usr/local/bin:/usr/bin:/bin:/home/user/.local/bin
 ```
 
-Replace the last entry with the directory containing your `gemini` or `lemonade`
+Replace the last entry with the directory containing your `agy` or `lemonade`
 binary.

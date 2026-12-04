@@ -73,21 +73,22 @@ backend setup.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `enabled` | `true` | |
-| `backend` | `"extractive"` | `"gemini"`, `"lemonade"`, `"ollama"`, or `"extractive"` |
+| `backends` | `["lemonade", "ollama", "agy", "extractive"]` | Ordered list of `"lemonade"`, `"ollama"`, `"agy"`, `"extractive"`; no duplicates; the first answer wins. The default list can send text to cloud `agy`: remove `"agy"` to stay local |
 | `max_chars` | `150` | Truncate summary to this length |
 | `prompt` | (academic summary prompt) | System prompt for LLM backends; default targets a one-sentence summary (~150 chars) for link card display |
 
 `max_chars` controls the link card description length (visible on Bluesky and LinkedIn). The summary appears only in the link card description, not appended to the post text. A three-tiered priority determines the card content: DOI-enriched links use the Crossref abstract; file links (PDFs) use the AI summary; web pages use the OG description with AI summary as fallback. See [summarization.md](summarization.md) for details.
 
-Backends are tried in fallback order starting from the preferred one.
-Fallback is only to cheaper/simpler backends (no wrap-around).
+Backends are tried in list order; the first non-empty result wins. An old
+`backend` key or `gemini` table is a config error (see
+[summarization.md](summarization.md)).
 
-### `[enrichment.summarization.gemini]`
+### `[enrichment.summarization.agy]`
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `model` | `""` | Gemini model name (empty = CLI default); e.g. `"gemini-3-flash-preview"` |
-| `timeout_seconds` | `30` | ACP session timeout for Gemini CLI |
+| `model` | `""` | Model name passed to `agy` (empty = CLI default); e.g. `"gemini-3-flash-preview"` |
+| `timeout_seconds` | `30` | Timeout for the `agy` subprocess |
 
 ### `[enrichment.summarization.lemonade]`
 

@@ -11,7 +11,7 @@ import time
 import tomllib
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
 
 import typer
 from dotenv import find_dotenv, load_dotenv
@@ -20,7 +20,9 @@ from mastodon import Mastodon, MastodonAPIError
 
 from scholarposter.audit.log import build_audit_record
 from scholarposter.collector import MastodonCollector
-from scholarposter.config import EnrichmentConfig, NotificationBackendConfig, PlatformConfig, ScholarposterConfig, load_config
+from pydantic import ValidationError
+
+from scholarposter.config import ConfigError, EnrichmentConfig, NotificationBackendConfig, PlatformConfig, ScholarposterConfig, load_config
 from scholarposter.enrichment.pipeline import EnrichmentPipeline
 from scholarposter.filters import evaluate_filters
 from scholarposter.models import BibliographyEntry, PlatformState, PostResult, PostStatus, UnifiedPost
@@ -81,14 +83,28 @@ def setup_logging(level: str = "INFO", log_file: Optional[str] = None,
                    filter=_redact_filter)  # type: ignore[arg-type]
 
 
+# A present config file that fails to parse or validate must stop the command: falling back to defaults
+# would give the default summarizer chain, which reaches cloud agy.
+_REJECTED_CONFIG = (ConfigError, ValidationError, tomllib.TOMLDecodeError)
+
+
+def _exit_on_config_error(exc: Exception) -> NoReturn:
+    """One owner of the rule: a config that fails validation prints one message and exits 1."""
+    typer.echo(f"Config error: {exc}", err=True)
+    raise typer.Exit(code=1)
+
+
 def _load_config_and_state(config: Path) -> tuple[StateManager, Optional[Any]]:
     """Load config and construct StateManager.
 
-    Returns (state_mgr, cfg). On config failure, returns (StateManager(), None).
+    Returns (state_mgr, cfg). A present config that fails validation exits 1 (no default-chain fallback).
+    On any other config failure, returns (StateManager(), None).
     On StateManager failure, returns (StateManager(), cfg) — config is preserved.
     """
     try:
         cfg = load_config(config)
+    except _REJECTED_CONFIG as e:
+        _exit_on_config_error(e)
     except Exception:
         return StateManager(), None
     try:
@@ -181,8 +197,7 @@ def run(
         typer.echo(f"Config not found: {config}\nCopy config.toml.example to config.toml", err=True)
         raise typer.Exit(code=1)
     except Exception as e:
-        typer.echo(f"Config error: {e}", err=True)
-        raise typer.Exit(code=1)
+        _exit_on_config_error(e)
     log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
     setup_logging(level=log_level, log_file=cfg.logging.file if not dry_run else None)
 
@@ -471,6 +486,8 @@ def status(
     """Show last posted toot ID per platform."""
     try:
         cfg = load_config(config)
+    except _REJECTED_CONFIG as e:
+        _exit_on_config_error(e)
     except Exception as e:
         typer.echo(f"Warning: config load failed ({e}). Showing local state only.", err=True)
         cfg = None
@@ -569,8 +586,7 @@ def retry(
         typer.echo(f"Config not found: {config}\nCopy config.toml.example to config.toml", err=True)
         raise typer.Exit(code=1)
     except Exception as e:
-        typer.echo(f"Config error: {e}", err=True)
-        raise typer.Exit(code=1)
+        _exit_on_config_error(e)
     log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
     setup_logging(level=log_level)
     _check_env_permissions(cfg)
@@ -645,7 +661,10 @@ def config_cmd(
         typer.echo(f"Unknown action '{action}'. Available: validate", err=True)
         raise typer.Exit(code=2)
 
-    cfg = load_config(config)
+    try:
+        cfg = load_config(config)
+    except _REJECTED_CONFIG as e:
+        _exit_on_config_error(e)
     _print_masked_config(cfg.model_dump())
 
 
