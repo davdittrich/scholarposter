@@ -31,6 +31,7 @@ _BYTES_PER_TOKEN = 2
 def _head(text: str, max_bytes: int) -> str:
     """Return the first max_bytes UTF-8 bytes of text, cut on a character boundary."""
     data = text.encode("utf-8")
+    max_bytes = max(0, max_bytes)  # a negative slice would keep almost all of the text
     return text if len(data) <= max_bytes else data[:max_bytes].decode("utf-8", errors="ignore")
 
 
@@ -262,7 +263,11 @@ def summarize_extractive(
 
     Returns empty string for text with fewer than _MIN_SENTENCES sentences.
     """
-    parser = PlaintextParser.from_string(text, Tokenizer(_LANGUAGE))
+    try:
+        parser = PlaintextParser.from_string(text, Tokenizer(_LANGUAGE))
+    except LookupError:  # nltk punkt_tab data missing (install.sh downloads it)
+        _fail("extractive", "LookupError: nltk punkt_tab data missing")
+        return ""
     sc = len(parser.document.sentences)
 
     if sc < _MIN_SENTENCES:
@@ -353,15 +358,11 @@ def summarize(
                 think_off=config.ollama.think_off,
             )
         elif b == "extractive":
-            try:
-                result = summarize_extractive(
-                    text,
-                    max_sentences=config.extractive.max_sentences,
-                    max_chars=max_chars,
-                )
-            except LookupError:  # nltk punkt_tab data missing (install.sh downloads it)
-                _fail("extractive", "LookupError: nltk punkt_tab data missing")
-                result = None
+            result = summarize_extractive(
+                text,
+                max_sentences=config.extractive.max_sentences,
+                max_chars=max_chars,
+            )
 
         if result:
             logger.debug(f"Summarizer: {b} produced {len(result)} chars")

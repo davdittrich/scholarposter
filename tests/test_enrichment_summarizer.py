@@ -775,3 +775,26 @@ class TestExtractiveMissingData:
             logger.remove(lid)
         assert result == (None, None, None)
         assert any("extractive failed: LookupError" in m for m in messages), messages
+
+    def test_other_lookup_errors_are_not_reported_as_missing_data(self) -> None:
+        """IndexError and KeyError subclass LookupError: a sumy bug must surface, not read as missing data."""
+        from loguru import logger
+        messages, lid = _warnings()
+        config = SummarizationConfig(backends=["extractive"], max_chars=500)
+        try:
+            with patch("scholarposter.enrichment.summarizer.LsaSummarizer.__call__", side_effect=IndexError("sumy bug")):
+                with pytest.raises(IndexError):
+                    summarize(MULTI_SENTENCE_TEXT, backends=["extractive"], max_chars=500, prompt="Sum:", config=config)
+        finally:
+            logger.remove(lid)
+        assert not any("punkt_tab" in m for m in messages), messages
+
+
+class TestHeadClamp:
+    def test_negative_budget_keeps_nothing(self) -> None:
+        from scholarposter.enrichment.summarizer import _head
+        assert _head("abcdef", -1) == ""
+
+    @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
+    def test_context_smaller_than_prompt_sends_no_text(self, backend: str) -> None:
+        assert TestInputCappedToContext()._sent(backend, ctx=1) == ""
