@@ -20,5 +20,5 @@ class CandidatePaper:
     cited_by_count: int
     is_oa: bool
     source: str   # "openalex"
-    mode: str     # "cited-by" | "cites"
+    mode: str     # "cited-by" | "cites" | "co-cited"
     age_years: float

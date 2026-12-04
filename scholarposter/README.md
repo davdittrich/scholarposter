@@ -37,13 +37,7 @@ Side effects:
 - Subprocess `agy` [agy_client.py].
 
 ## Subdirectories & System Boundaries
-- adapters: [./adapters/README.md](./adapters/README.md) - Bluesky and LinkedIn publishing behind `BaseAdapter`.
-- audit: [./audit/README.md](./audit/README.md) - audit record builder and Bluesky engagement sync.
-- auth: [./auth/README.md](./auth/README.md) - LinkedIn and Mastodon OAuth commands, callback server, token exchange.
-- data: [./data/README.md](./data/README.md) - shipped `config.example.toml` package data.
-- discovery: [./discovery/README.md](./discovery/README.md) - OpenAlex citation-graph discovery, ranking, cache, digest.
 - enrichment: [./enrichment/README.md](./enrichment/README.md) - link enrichment pipeline and summarizer backends.
-- notifications: [./notifications/README.md](./notifications/README.md) - email, ntfy and Signal failure notifiers.
 
 ## Global Invariants
 - Adapters never mutate state; the CLI owns state, audit and notification calls around `BaseAdapter.post` [adapters/base.py:BaseAdapter] [cli.py:_dispatch_post].
