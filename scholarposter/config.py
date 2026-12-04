@@ -55,10 +55,10 @@ class AgySummarizationConfig(BaseModel):
 
 
 class LemonadeSummarizationConfig(BaseModel):
-    model: str = ""  # empty = auto-detect/auto-load best downloaded model
-    host: str = "http://127.0.0.1:8000"
+    model: str = "LFM3-1.7B-GGUF"  # empty = auto-detect/auto-load best downloaded model
+    host: str = "http://127.0.0.1:13305"
     timeout_seconds: int = 60  # inference timeout
-    ctx_size: int = 8192  # context window for model loading (tokens)
+    ctx_size: int = 32768  # context window for model loading (tokens)
     load_timeout_seconds: int = 180  # max time for model load (includes possible download)
     preferred_models: list[str] = [
         # Tier 1: Best quality/size for CPU (3-4B, instruction-tuned)
@@ -77,9 +77,11 @@ class LemonadeSummarizationConfig(BaseModel):
 
 
 class OllamaSummarizationConfig(BaseModel):
-    model: str = "gemma3:9b"
+    model: str = "hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M"
     host: str = "http://localhost:11434"
     timeout_seconds: int = 30
+    num_ctx: int = 32768  # context window sent as options.num_ctx (tokens)
+    think_off: bool = True  # send think:false; verified on LFM3 only, set false for non-reasoning models
 
 
 class ExtractiveSummarizationConfig(BaseModel):

@@ -94,10 +94,10 @@ Backends are tried in list order; the first non-empty result wins. An old
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `model` | `""` | Model ID (empty = auto-load best downloaded model) |
-| `host` | `"http://127.0.0.1:8000"` | Lemonade server URL |
+| `model` | `"LFM3-1.7B-GGUF"` | Model ID (empty = auto-load best downloaded model) |
+| `host` | `"http://127.0.0.1:13305"` | Lemonade server URL |
 | `timeout_seconds` | `60` | Inference HTTP timeout |
-| `ctx_size` | `8192` | Context window for auto-loaded models (tokens) |
+| `ctx_size` | `32768` | Context window (tokens), sent with every request and used for auto-loads |
 | `load_timeout_seconds` | `180` | Max seconds for model loading |
 | `preferred_models` | (see [summarization.md](summarization.md#lemonade-local-llm--preferred)) | Ordered model preference for auto-load; the first downloaded model in the list is selected |
 
@@ -105,9 +105,11 @@ Backends are tried in list order; the first non-empty result wins. An old
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `model` | `"gemma3:9b"` | Ollama model name |
+| `model` | `"hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M"` | Ollama model name |
 | `host` | `"http://localhost:11434"` | Ollama API endpoint |
 | `timeout_seconds` | `30` | HTTP timeout |
+| `num_ctx` | `32768` | Context window (tokens), sent as `options.num_ctx` |
+| `think_off` | `true` | Send `think: false` so a reasoning model returns the summary only. Verified on LFM3 only: set `false` for a model that rejects the field |
 
 ### `[enrichment.summarization.extractive]`
 

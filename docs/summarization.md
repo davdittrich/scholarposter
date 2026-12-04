@@ -17,8 +17,8 @@ reorder the list:
 backends = ["lemonade", "ollama", "agy", "extractive"]
 ```
 
-If a backend fails (process not found, timeout, API error), the next one in the
-list is tried. If all fail, the card omits the summary; the post still goes
+If a backend fails (process not found, timeout, API error), it logs a WARNING such as
+`Summarizer: lemonade failed: HTTPStatusError`, and the next one in the list is tried. If all fail, the card omits the summary; the post still goes
 through. An empty list `backends = []` summarizes nothing.
 
 > **Cloud warning.** The default list includes `agy`, which sends the page or paper
@@ -131,10 +131,13 @@ lemonade list       # see available models
 ### Pull a model
 
 ```bash
-lemonade pull Phi-4-mini-instruct-GGUF
+lemonade pull LFM3-1.7B-GGUF      # the default model: pull it before the first run
 # or for higher quality (GPU recommended):
 lemonade pull Qwen3-8B-GGUF
 ```
+
+After an upgrade from an older release, run `lemonade unload`. A model that is
+already loaded keeps its old context size.
 
 ### Configure
 
@@ -143,12 +146,14 @@ lemonade pull Qwen3-8B-GGUF
 backends = ["lemonade", "ollama", "extractive"]
 
 [enrichment.summarization.lemonade]
-model = ""                              # auto-detect from server
-host = "http://127.0.0.1:8000"
+model = "LFM3-1.7B-GGUF"                # empty = auto-detect from server
+host = "http://127.0.0.1:13305"
 timeout_seconds = 60                    # higher for cold starts
+ctx_size = 32768                        # sent with every request
 ```
 
 When `model` is empty, scholarposter automatically loads the best available model.
+The default port is `13305`; change `host` if your server listens elsewhere.
 
 ### Auto-loading models
 
@@ -165,7 +170,7 @@ when GPU is available.
 
 ```toml
 [enrichment.summarization.lemonade]
-ctx_size = 8192
+ctx_size = 32768
 load_timeout_seconds = 180
 preferred_models = [
     "Phi-4-mini-instruct-GGUF",         # 3.8B — best quality/size for CPU
@@ -211,16 +216,16 @@ be used automatically. Reorder `preferred_models` in config to prioritize it.
 **Quantization:** All models use Q4_K_M quantization, the community consensus for
 best quality/speed tradeoff on CPU — retains 90–95% of full-precision quality.
 
-**Context window:** Default `ctx_size = 8192` is sufficient for most academic papers
-(prompt ~50 tokens + article 2000–6000 tokens + output 200 tokens). For very long
-papers, increase to `32768` (requires more RAM/VRAM).
+**Context window:** Default `ctx_size = 32768`. The input cap is 50,000 bytes, about
+13,000 tokens for English text and up to about 25,000 for math-heavy or non-English
+text, so the window fits. A smaller `ctx_size` saves RAM but can overflow on long papers.
 
 ### Available models
 
 ```bash
 lemonade list               # all available (Downloaded column shows Yes/No)
 lemonade list --downloaded  # only downloaded
-curl http://127.0.0.1:8000/v1/models  # currently loaded
+curl http://127.0.0.1:13305/v1/models  # currently loaded
 ```
 
 ---
@@ -301,14 +306,15 @@ systemctl enable --now ollama
 
 | Model | Pull command | RAM needed | Best for |
 |-------|-------------|-----------|----------|
-| `gemma3:9b` | `ollama pull gemma3:9b` | ~6 GB | Default; strong instruction following |
-| `phi4:3.8b` | `ollama pull phi4:3.8b` | ~3 GB | Lightweight; for limited RAM |
+| `hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M` | `ollama pull hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M` | ~1.2 GB | Default; small and fast on CPU |
+| `gemma3:9b` | `ollama pull gemma3:9b` | ~6 GB | Strong instruction following; set `think_off = false` |
+| `phi4:3.8b` | `ollama pull phi4:3.8b` | ~3 GB | Lightweight; set `think_off = false` |
 
 ### Verify
 
 ```bash
 curl http://localhost:11434/api/generate \
-  -d '{"model":"gemma3:9b","prompt":"hello","stream":false}'
+  -d '{"model":"hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M","prompt":"hello","stream":false,"think":false}'
 ```
 
 ### Configure in `config.toml`
@@ -318,10 +324,17 @@ curl http://localhost:11434/api/generate \
 backends = ["ollama", "extractive"]
 
 [enrichment.summarization.ollama]
-model = "gemma3:9b"
+model = "hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M"
 host = "http://localhost:11434"
 timeout_seconds = 30
+num_ctx = 32768      # sent as options.num_ctx
+think_off = true     # sends think:false
 ```
+
+`think_off` is verified on LFM3 only. Without it, LFM3 returns its reasoning in
+`response` and takes 15 to 29 s. A model that rejects the `think` field fails with an
+`HTTPError` WARNING and the chain moves on: set `think_off = false` for such a model.
+If a response still holds `</think>`, scholarposter keeps only the text after the last one.
 
 If Ollama runs on a different machine, change `host` to that machine's address and
 ensure port 11434 is reachable.

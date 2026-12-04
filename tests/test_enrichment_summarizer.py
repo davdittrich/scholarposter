@@ -80,6 +80,8 @@ class TestSummarizeOllama:
                 host="http://localhost:11434",
                 prompt="Summarize:",
                 timeout=30,
+                num_ctx=32768,
+                think_off=True,
             )
         assert result == "Ollama summary text."
 
@@ -91,6 +93,8 @@ class TestSummarizeOllama:
                 host="http://localhost:11434",
                 prompt="Summarize:",
                 timeout=30,
+                num_ctx=32768,
+                think_off=True,
             )
         assert result is None
 
@@ -102,6 +106,8 @@ class TestSummarizeOllama:
                 host="http://localhost:11434",
                 prompt="Summarize:",
                 timeout=30,
+                num_ctx=32768,
+                think_off=True,
             )
         assert result is None
 
@@ -115,6 +121,8 @@ class TestSummarizeOllama:
                 host="http://localhost:11434",
                 prompt="Summarize:",
                 timeout=30,
+                num_ctx=32768,
+                think_off=True,
             )
         mock_post.assert_called_once()
         call_kwargs = mock_post.call_args
@@ -332,11 +340,17 @@ class TestCollectSentencesBoundary:
         assert len(result) == 101
 
 
+def _warnings() -> tuple[list[str], int]:
+    """Attach a loguru sink that collects WARNING messages. Returns (list, sink id)."""
+    from loguru import logger
+    messages: list[str] = []
+    return messages, logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+
+
 class TestSummarizeFallbackLogging:
-    def test_fallback_warning_logged_when_primary_backend_fails(self) -> None:
+    def test_old_falling_back_warning_is_gone(self) -> None:
         from loguru import logger
-        messages = []
-        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        messages, lid = _warnings()
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
         try:
             with (
@@ -346,19 +360,72 @@ class TestSummarizeFallbackLogging:
                 summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
         finally:
             logger.remove(lid)
-        assert any("lemonade" in m for m in messages), f"Expected fallback warning mentioning 'lemonade', got: {messages}"
+        assert not any("falling back" in m for m in messages), messages
 
-    def test_no_fallback_warning_when_primary_backend_succeeds(self) -> None:
+    def test_no_warning_when_local_backend_succeeds(self) -> None:
         from loguru import logger
-        messages = []
-        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
-        config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
+        messages, lid = _warnings()
+        config = SummarizationConfig(backends=["lemonade", "ollama", "agy", "extractive"], max_chars=500)
         try:
-            with patch("scholarposter.enrichment.summarizer.summarize_via_agy", return_value=("agy result", None)):
-                summarize(MULTI_SENTENCE_TEXT, backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500, prompt="Sum:", config=config)
+            with patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="lemonade result"):
+                summarize(MULTI_SENTENCE_TEXT, backends=config.backends, max_chars=500, prompt="Sum:", config=config)
         finally:
             logger.remove(lid)
-        assert not any("falling back" in m for m in messages), f"Unexpected fallback warning: {messages}"
+        assert messages == []
+
+    def test_lemonade_failure_logs_exception_class_and_chain_moves_on(self) -> None:
+        from loguru import logger
+        messages, lid = _warnings()
+        config = SummarizationConfig(backends=["lemonade", "extractive"], max_chars=500)
+        try:
+            with respx.mock, patch("scholarposter.enrichment.summarizer.summarize_extractive",
+                                   return_value="ext"):
+                respx.post(f"{config.lemonade.host}/v1/chat/completions").mock(
+                    return_value=httpx.Response(500, text="boom"))
+                text, backend, _ = summarize(MULTI_SENTENCE_TEXT, backends=config.backends,
+                                             max_chars=500, prompt="Sum:", config=config)
+        finally:
+            logger.remove(lid)
+        assert backend == "extractive"
+        assert "Summarizer: lemonade failed: HTTPStatusError" in messages, messages
+
+    def test_lemonade_no_model_available_logs_warning(self) -> None:
+        from loguru import logger
+        import scholarposter.enrichment.summarizer as _mod
+        messages, lid = _warnings()
+        try:
+            with patch.object(_mod, "_ensure_lemonade_model", return_value=""):
+                assert summarize_lemonade("t", model="", host="http://127.0.0.1:13305",
+                                          prompt="p", timeout=5, ctx_size=32768) is None
+        finally:
+            logger.remove(lid)
+        assert "Summarizer: lemonade failed: no model available" in messages, messages
+
+    @respx.mock
+    def test_lemonade_empty_content_logs_warning(self) -> None:
+        from loguru import logger
+        messages, lid = _warnings()
+        respx.post("http://127.0.0.1:13305/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json={"choices": [{"message": {"content": "  "}}]}))
+        try:
+            assert summarize_lemonade("t", model="m", host="http://127.0.0.1:13305",
+                                      prompt="p", timeout=5, ctx_size=32768) is None
+        finally:
+            logger.remove(lid)
+        assert "Summarizer: lemonade failed: empty content" in messages, messages
+
+    def test_ollama_http_error_logs_exception_class(self) -> None:
+        from loguru import logger
+        messages, lid = _warnings()
+        resp = httpx.Response(400, text="think not supported",
+                              request=httpx.Request("POST", "http://h/api/generate"))
+        try:
+            with patch("httpx.post", return_value=resp):
+                assert summarize_ollama("t", model="m", host="http://h", prompt="p",
+                                        timeout=5, num_ctx=32768, think_off=True) is None
+        finally:
+            logger.remove(lid)
+        assert "Summarizer: ollama failed: HTTPStatusError" in messages, messages
 
     def test_summarize_backend_name_comes_from_actual_used_backend(self) -> None:
         """Backend name in tuple must reflect actual backend used (fallback case)."""
@@ -383,7 +450,7 @@ class TestSummarizeLemonade:
             })
         )
         result = summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=10)
+                                    prompt="Summarize:", timeout=10, ctx_size=32768)
         assert result == "Test summary."
 
     @respx.mock
@@ -393,7 +460,7 @@ class TestSummarizeLemonade:
             return_value=httpx.Response(500, text="Internal Server Error")
         )
         result = summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=10)
+                                    prompt="Summarize:", timeout=10, ctx_size=32768)
         assert result is None
 
     @respx.mock
@@ -403,7 +470,7 @@ class TestSummarizeLemonade:
             side_effect=httpx.TimeoutException("timeout")
         )
         result = summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=1)
+                                    prompt="Summarize:", timeout=1, ctx_size=32768)
         assert result is None
 
     @respx.mock
@@ -422,7 +489,7 @@ class TestSummarizeLemonade:
             })
         )
         result = summarize_lemonade("text", model="", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=10)
+                                    prompt="Summarize:", timeout=10, ctx_size=32768)
         assert result == "Auto summary."
         _mod._cached_lemonade_model = None  # cleanup
 
@@ -436,10 +503,81 @@ class TestSummarizeLemonade:
     def test_config_accepts_lemonade_in_backends(self) -> None:
         cfg = SummarizationConfig(backends=["lemonade", "ollama", "extractive"])
         assert cfg.backends[0] == "lemonade"
-        assert cfg.lemonade.host == "http://127.0.0.1:8000"
-        assert cfg.lemonade.ctx_size == 8192
         assert cfg.lemonade.load_timeout_seconds == 180
         assert len(cfg.lemonade.preferred_models) > 0
+
+    def test_defaults_are_lfm3(self) -> None:
+        cfg = SummarizationConfig()
+        assert cfg.lemonade.model == "LFM3-1.7B-GGUF"
+        assert cfg.lemonade.host == "http://127.0.0.1:13305"
+        assert cfg.lemonade.ctx_size == 32768
+        assert cfg.ollama.model == "hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M"
+        assert cfg.ollama.num_ctx == 32768
+        assert cfg.ollama.think_off is True
+
+    @respx.mock
+    def test_body_carries_ctx_size_for_explicit_model(self) -> None:
+        route = respx.post("http://127.0.0.1:13305/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}))
+        summarize_lemonade("t", model="LFM3-1.7B-GGUF", host="http://127.0.0.1:13305",
+                           prompt="p", timeout=5, ctx_size=32768)
+        import json
+        assert json.loads(route.calls[0].request.content)["ctx_size"] == 32768
+
+    @respx.mock
+    def test_body_carries_ctx_size_on_auto_loaded_path(self) -> None:
+        import json
+        import scholarposter.enrichment.summarizer as _mod
+        _mod._cached_lemonade_model = None
+        respx.get("http://127.0.0.1:13305/v1/models").mock(
+            return_value=httpx.Response(200, json={"data": [{"id": "auto-model"}]}))
+        route = respx.post("http://127.0.0.1:13305/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}))
+        try:
+            summarize_lemonade("t", model="", host="http://127.0.0.1:13305",
+                               prompt="p", timeout=5, ctx_size=4096)
+        finally:
+            _mod._cached_lemonade_model = None
+        body = json.loads(route.calls[0].request.content)
+        assert body["model"] == "auto-model"
+        assert body["ctx_size"] == 4096
+
+
+class TestSummarizeOllamaRequest:
+    @staticmethod
+    def _call(think_off: bool, response_text: str = "A summary."):
+        import json
+        resp = httpx.Response(200, json={"response": response_text},
+                              request=httpx.Request("POST", "http://h/api/generate"))
+        with patch("httpx.post", return_value=resp) as post:
+            result = summarize_ollama("t", model="m", host="http://h", prompt="p",
+                                      timeout=5, num_ctx=32768, think_off=think_off)
+        return result, post.call_args[1]["json"]
+
+    def test_body_has_num_ctx_and_think_false(self) -> None:
+        result, body = self._call(think_off=True)
+        assert result == "A summary."
+        assert body["options"] == {"num_ctx": 32768}
+        assert body["think"] is False
+
+    def test_no_think_key_when_think_off_is_false(self) -> None:
+        _, body = self._call(think_off=False)
+        assert "think" not in body
+        assert body["options"] == {"num_ctx": 32768}
+
+    def test_keeps_only_text_after_last_think_close(self) -> None:
+        result, _ = self._call(True, "reasoning </think> a </think>  Final summary.\n")
+        assert result == "Final summary."
+
+    def test_empty_remainder_after_think_close_returns_none(self) -> None:
+        from loguru import logger
+        messages, lid = _warnings()
+        try:
+            result, _ = self._call(True, "only reasoning </think>   ")
+        finally:
+            logger.remove(lid)
+        assert result is None
+        assert any("ollama failed" in m for m in messages), messages
 
 
 class TestLemonadeAutoLoad:

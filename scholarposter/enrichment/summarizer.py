@@ -157,15 +157,15 @@ def summarize_lemonade(
     host: str,
     prompt: str,
     timeout: int,
+    ctx_size: int,
     preferred_models: list[str] | None = None,
-    ctx_size: int = 8192,
     load_timeout: int = 180,
 ) -> Optional[str]:
     """Summarize text via Lemonade's OpenAI-compatible API.
 
-    POSTs to {host}/v1/chat/completions with system/user messages.
+    POSTs to {host}/v1/chat/completions with system/user messages and ctx_size.
     Auto-loads a model if none is loaded and model is empty.
-    Returns the assistant's response text, or None on error.
+    Returns the assistant's response text, or None after a WARNING on failure.
     """
     if not model:
         model = _ensure_lemonade_model(
@@ -173,7 +173,7 @@ def summarize_lemonade(
             load_timeout=load_timeout,
         )
         if not model:
-            logger.debug("No Lemonade model available")
+            logger.warning("Summarizer: {} failed: {}", "lemonade", "no model available")
             return None
     try:
         response = httpx.post(
@@ -185,14 +185,19 @@ def summarize_lemonade(
                     {"role": "user", "content": text},
                 ],
                 "stream": False,
+                "ctx_size": ctx_size,
             },
             timeout=timeout,
         )
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        return content.strip() or None
-    except Exception:
+        content = response.json()["choices"][0]["message"]["content"].strip()
+    except Exception as exc:
+        logger.warning("Summarizer: {} failed: {}", "lemonade", type(exc).__name__)
         return None
+    if not content:
+        logger.warning("Summarizer: {} failed: {}", "lemonade", "empty content")
+        return None
+    return content
 
 
 def summarize_ollama(
@@ -201,21 +206,35 @@ def summarize_ollama(
     host: str,
     prompt: str,
     timeout: int,
+    num_ctx: int,
+    think_off: bool,
 ) -> Optional[str]:
     """Summarize text via the Ollama REST API.
 
-    POSTs to {host}/api/generate with stream=False.
-    Returns the response text on success, None on any HTTP/timeout error.
+    POSTs to {host}/api/generate with stream=False, options.num_ctx and, when
+    think_off, think=false. A response that still holds "</think>" keeps only
+    the text after the last one. Returns None after a WARNING on failure.
     """
+    body: dict = {
+        "model": model,
+        "prompt": f"{prompt}\n\n{text}",
+        "stream": False,
+        "options": {"num_ctx": num_ctx},
+    }
+    if think_off:
+        body["think"] = False
     try:
-        response = httpx.post(
-            f"{host}/api/generate",
-            json={"model": model, "prompt": f"{prompt}\n\n{text}", "stream": False},
-            timeout=timeout,
-        )
-        return response.json()["response"].strip() or None
-    except Exception:
+        response = httpx.post(f"{host}/api/generate", json=body, timeout=timeout)
+        response.raise_for_status()
+        content = response.json()["response"]
+    except Exception as exc:
+        logger.warning("Summarizer: {} failed: {}", "ollama", type(exc).__name__)
         return None
+    content = content.rsplit("</think>", 1)[-1].strip()
+    if not content:
+        logger.warning("Summarizer: {} failed: {}", "ollama", "empty content")
+        return None
+    return content
 
 
 def summarize_extractive(
@@ -290,9 +309,7 @@ def summarize(
     used_backend: Optional[str] = None
     usage: Optional[AgyUsage] = None
 
-    for i, b in enumerate(backends):
-        if i > 0:
-            logger.warning(f"Summarizer: falling back to {b}")
+    for b in backends:
         if b == "agy":
             if AGY_AVAILABLE:
                 logger.warning("Summarizer: sending text to cloud backend agy")
@@ -320,6 +337,8 @@ def summarize(
                 host=config.ollama.host,
                 prompt=prompt,
                 timeout=config.ollama.timeout_seconds,
+                num_ctx=config.ollama.num_ctx,
+                think_off=config.ollama.think_off,
             )
         elif b == "extractive":
             result = summarize_extractive(
