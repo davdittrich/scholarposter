@@ -761,3 +761,17 @@ class TestInputCappedToContext:
                    return_value="ok") as fn:
             summarize(self.TEXT, backends=["extractive"], max_chars=150, prompt=self.PROMPT, config=cfg)
         assert fn.call_args[0][0] == self.TEXT
+
+
+class TestExtractiveMissingData:
+    def test_missing_tokenizer_data_logs_and_returns_none(self) -> None:
+        from loguru import logger
+        messages, lid = _warnings()
+        config = SummarizationConfig(backends=["extractive"], max_chars=500)
+        try:
+            with patch("scholarposter.enrichment.summarizer.Tokenizer", side_effect=LookupError("punkt_tab")):
+                result = summarize(MULTI_SENTENCE_TEXT, backends=["extractive"], max_chars=500, prompt="Sum:", config=config)
+        finally:
+            logger.remove(lid)
+        assert result == (None, None, None)
+        assert any("extractive failed: LookupError" in m for m in messages), messages

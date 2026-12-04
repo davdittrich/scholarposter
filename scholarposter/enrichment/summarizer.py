@@ -353,11 +353,15 @@ def summarize(
                 think_off=config.ollama.think_off,
             )
         elif b == "extractive":
-            result = summarize_extractive(
-                text,
-                max_sentences=config.extractive.max_sentences,
-                max_chars=max_chars,
-            )
+            try:
+                result = summarize_extractive(
+                    text,
+                    max_sentences=config.extractive.max_sentences,
+                    max_chars=max_chars,
+                )
+            except LookupError:  # nltk punkt_tab data missing (install.sh downloads it)
+                _fail("extractive", "LookupError: nltk punkt_tab data missing")
+                result = None
 
         if result:
             logger.debug(f"Summarizer: {b} produced {len(result)} chars")

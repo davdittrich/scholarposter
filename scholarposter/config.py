@@ -4,6 +4,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 from typing import Any, Literal, Optional
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator, model_validator
 
 
@@ -265,6 +266,12 @@ def load_config(path: Path) -> ScholarposterConfig:
     with open(path, "rb") as f:
         data = tomllib.load(f)
     cfg = ScholarposterConfig.model_validate(data)
+
+    # Only the Bluesky path reads these keys (scholarposter/cli.py); elsewhere they do nothing.
+    for name, plat in cfg.platforms.items():
+        if name != "bluesky":
+            for key in sorted(plat.model_fields_set & {"include_source_link", "hashtag_rules"}):
+                logger.warning(f"Config: [platforms.{name}] {key} has no effect (Bluesky only)")
 
     # Resolve audit.file relative to config parent directory
     audit_file = Path(cfg.audit.file)

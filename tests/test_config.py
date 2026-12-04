@@ -582,3 +582,40 @@ oa_weight = 1.5
         assert hasattr(cfg, "discovery")
         assert isinstance(cfg.audit, AuditConfig)
         assert isinstance(cfg.discovery, DiscoveryConfig)
+
+
+class TestBlueskyOnlyKeysWarn:
+    """Keys only the Bluesky path reads must not be silent no-ops elsewhere."""
+
+    _BASE = (
+        '[mastodon]\ninstance = "https://x.social"\ncredentials_file = "c.secret"\n'
+    )
+
+    def _load(self, tmp_path, body):
+        from loguru import logger
+        from scholarposter.config import load_config
+        p = tmp_path / "config.toml"
+        p.write_text(self._BASE + body)
+        messages = []
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            load_config(p)
+        finally:
+            logger.remove(lid)
+        return messages
+
+    def test_warns_for_linkedin_keys_only_bluesky_reads(self, tmp_path):
+        messages = self._load(
+            tmp_path,
+            '[platforms.linkedin]\ninclude_source_link = false\n'
+            '[[platforms.linkedin.hashtag_rules]]\nadd_hashtag = "A"\n',
+        )
+        assert any("linkedin" in m and "include_source_link" in m for m in messages)
+        assert any("linkedin" in m and "hashtag_rules" in m for m in messages)
+
+    def test_silent_for_bluesky_and_unset_keys(self, tmp_path):
+        messages = self._load(
+            tmp_path,
+            '[platforms.bluesky]\ninclude_source_link = false\n[platforms.linkedin]\nenabled = true\n',
+        )
+        assert messages == []

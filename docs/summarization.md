@@ -101,7 +101,9 @@ once:
 python -m nltk.downloader punkt_tab
 ```
 
-Without the data the extractive step raises `LookupError`.
+Without the data the extractive step logs the WARNING
+`Summarizer: extractive failed: LookupError: nltk punkt_tab data missing` and gives no
+summary.
 
 Quality: sentences are extracted verbatim — accurate but mechanical. Sufficient for
 factual academic abstracts; less suitable for opinion pieces or articles that require
