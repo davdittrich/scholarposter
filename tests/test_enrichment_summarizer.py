@@ -724,3 +724,40 @@ class TestStdinSafety:
         result = summarize_extractive(dangerous, max_chars=150)
         assert isinstance(result, str)
         assert len(result) <= 150
+
+
+class TestInputCappedToContext:
+    """A backend must never get more text than its context window can hold.
+
+    Ollama cuts the START of an over-long prompt, which drops the instruction.
+    Budget: 2 bytes per token (worst case, math-heavy text) minus the prompt.
+    """
+
+    PROMPT = "Summarize:"
+    TEXT = "x" * 1000
+
+    def _sent(self, backend: str, ctx: int) -> str:
+        cfg = SummarizationConfig(backends=[backend])
+        cfg.ollama.num_ctx = ctx
+        cfg.lemonade.ctx_size = ctx
+        with patch(f"scholarposter.enrichment.summarizer.summarize_{backend}",
+                   return_value="ok") as fn:
+            summarize(self.TEXT, backends=[backend], max_chars=150, prompt=self.PROMPT, config=cfg)
+        return fn.call_args[0][0]
+
+    @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
+    def test_text_is_cut_to_the_context_budget(self, backend: str) -> None:
+        sent = self._sent(backend, ctx=100)
+        assert len(sent.encode()) == 100 * 2 - len(self.PROMPT.encode())
+
+    @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
+    def test_default_window_keeps_the_whole_input(self, backend: str) -> None:
+        assert self._sent(backend, ctx=32768) == self.TEXT
+
+    def test_other_backends_are_not_cut_by_num_ctx(self) -> None:
+        cfg = SummarizationConfig(backends=["extractive"])
+        cfg.ollama.num_ctx = 100
+        with patch("scholarposter.enrichment.summarizer.summarize_extractive",
+                   return_value="ok") as fn:
+            summarize(self.TEXT, backends=["extractive"], max_chars=150, prompt=self.PROMPT, config=cfg)
+        assert fn.call_args[0][0] == self.TEXT

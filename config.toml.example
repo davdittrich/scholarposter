@@ -7,6 +7,7 @@ credentials_file = "pytooter_usercred.secret"
 
 [platforms.bluesky]
 enabled = true
+include_source_link = true  # add a link to the original toot to the last chunk
 
 [platforms.bluesky.filters]
 skip_hashtags = ["nobridge", "private"]
@@ -82,7 +83,7 @@ think_off = true  # send think:false; verified on LFM3 only, set false for a non
 
 [enrichment.summarization.agy]
 model = ""  # e.g. "gemini-3-flash-preview"; empty = CLI default
-timeout_seconds = 30
+timeout_seconds = 90  # whole agy process; cloud calls take 25 to 50 s
 
 [enrichment.summarization.extractive]
 max_sentences = 5

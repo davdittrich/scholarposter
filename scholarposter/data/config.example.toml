@@ -11,6 +11,7 @@ credentials_file = ""
 
 [platforms.bluesky]
 enabled = true
+include_source_link = true
 
 [platforms.bluesky.filters]
 skip_hashtags = []
@@ -96,7 +97,7 @@ think_off = true
 
 [enrichment.summarization.agy]
 model = ""  # e.g. "gemini-3-flash-preview"; empty = CLI default
-timeout_seconds = 30
+timeout_seconds = 90
 
 [enrichment.summarization.extractive]
 max_sentences = 5

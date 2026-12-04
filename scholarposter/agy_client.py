@@ -6,6 +6,7 @@ to a cloud service.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from loguru import logger
 
 AGY_AVAILABLE: bool = shutil.which("agy") is not None
+_LENGTH_NOTE = re.compile(r"\s*\*?\(\d+\s+characters?\)\*?\s*$")
 
 
 @dataclass
@@ -29,7 +31,8 @@ def summarize_via_agy(
     text: str,
     prompt: str,
     model: str = "",
-    timeout: int = 30,
+    *,
+    timeout: int,
 ) -> tuple[str | None, AgyUsage | None]:
     """Summarize text using agy CLI (--print mode).
 
@@ -72,7 +75,9 @@ def summarize_via_agy(
         logger.warning(f"agy exited {result.returncode}: {result.stderr.strip()[:200]}")
         return (None, None)
 
-    response = result.stdout.strip()
+    # The prompt asks for "~150 characters", so the model may add a note such as
+    # "*(152 characters)*" after the sentence.
+    response = _LENGTH_NOTE.sub("", result.stdout.strip())
     if not response:
         return (None, None)
 

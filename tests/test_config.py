@@ -273,7 +273,7 @@ class TestSummarizationConfigValidation:
     def test_agy_config_defaults(self):
         s = SummarizationConfig()
         assert s.agy.model == ""
-        assert s.agy.timeout_seconds == 30
+        assert s.agy.timeout_seconds == 90  # cloud calls took 24 to 49 s in the live check
 
 
 class TestOldSummarizationKeysRejected:

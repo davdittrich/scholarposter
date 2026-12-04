@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator, model_validator
 
 
@@ -51,7 +51,7 @@ _OLD_SUMMARIZATION_KEYS_MESSAGE = (
 
 class AgySummarizationConfig(BaseModel):
     model: str = ""  # empty = CLI default; e.g. "gemini-3-flash-preview"
-    timeout_seconds: int = 30
+    timeout_seconds: int = 90  # whole agy process; cloud calls took 24 to 49 s
 
 
 class LemonadeSummarizationConfig(BaseModel):
@@ -104,7 +104,7 @@ class SummarizationConfig(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_old_keys(cls, data):
+    def _reject_old_keys(cls, data: Any) -> Any:
         # A silent rename would give old `backend = "extractive"` users the default chain, which reaches cloud agy.
         if isinstance(data, dict) and ("backend" in data or "gemini" in data):
             raise ConfigError(_OLD_SUMMARIZATION_KEYS_MESSAGE)
@@ -199,7 +199,7 @@ class AuditConfig(BaseModel):
     enabled: bool = False
     file: str = "audit.jsonl"
     min_report_sample: int = 3
-    # Phase 6 placeholders — not enforced until rotation/retention is implemented
+    # Enforced by StateManager (audit rotation and retention)
     rotation_max_mb: int = 50
     retention_days: int = 365
 

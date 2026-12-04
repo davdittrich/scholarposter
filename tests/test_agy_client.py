@@ -34,7 +34,7 @@ class TestSummarizeViaAgy:
         mock_result.stderr = ""
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", return_value=mock_result):
-            text, usage = summarize_via_agy("input", "summarize this")
+            text, usage = summarize_via_agy("input", "summarize this", timeout=30)
         assert text == "summary text"
         assert isinstance(usage, AgyUsage)
         assert usage.tokens_used > 0
@@ -43,7 +43,7 @@ class TestSummarizeViaAgy:
     def test_returns_none_when_agy_unavailable(self):
         from scholarposter.agy_client import summarize_via_agy
         with patch("scholarposter.agy_client.AGY_AVAILABLE", False):
-            text, usage = summarize_via_agy("input", "prompt")
+            text, usage = summarize_via_agy("input", "prompt", timeout=30)
         assert text is None
         assert usage is None
 
@@ -55,7 +55,7 @@ class TestSummarizeViaAgy:
         mock_result.stderr = "error"
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", return_value=mock_result):
-            text, usage = summarize_via_agy("input", "prompt")
+            text, usage = summarize_via_agy("input", "prompt", timeout=30)
         assert text is None
         assert usage is None
 
@@ -75,7 +75,7 @@ class TestSummarizeViaAgy:
         mock_result.stderr = ""
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", return_value=mock_result) as mock_run:
-            summarize_via_agy("input", "prompt", model="gemini-2.5-flash")
+            summarize_via_agy("input", "prompt", model="gemini-2.5-flash", timeout=30)
         cmd = mock_run.call_args[0][0]
         assert "--model" in cmd
         assert "gemini-2.5-flash" in cmd
@@ -88,9 +88,33 @@ class TestSummarizeViaAgy:
         mock_result.stderr = ""
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", return_value=mock_result) as mock_run:
-            summarize_via_agy("input", "prompt")
+            summarize_via_agy("input", "prompt", timeout=30)
         cmd = mock_run.call_args[0][0]
         add_dir = cmd[cmd.index("--add-dir") + 1]
         assert mock_run.call_args.kwargs["cwd"] == add_dir
         assert "--sandbox" in cmd
         assert cmd[cmd.index("--mode") + 1] == "plan"
+
+
+class TestLengthNote:
+    """agy sometimes appends a length note such as '*(152 characters)*'."""
+
+    @staticmethod
+    def _run(stdout: str):
+        from scholarposter.agy_client import summarize_via_agy
+        mock_result = MagicMock(returncode=0, stdout=stdout, stderr="")
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=mock_result):
+            return summarize_via_agy("input", "prompt", timeout=30)[0]
+
+    def test_strips_asterisk_note_after_blank_line(self):
+        assert self._run("Summary.\n\n*(152 characters)*") == "Summary."
+
+    def test_strips_inline_note(self):
+        assert self._run("Summary. (148 characters)") == "Summary."
+
+    def test_keeps_normal_text_and_parentheses(self):
+        assert self._run("It trains faster (see Table 2).") == "It trains faster (see Table 2)."
+
+    def test_note_only_output_is_none(self):
+        assert self._run("*(150 characters)*") is None

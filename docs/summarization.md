@@ -88,11 +88,20 @@ scholarposter splits a toot into a thread when it exceeds 300 graphemes:
 
 **Promotion rule**: If images consume chunk 1's embed slot, scholarposter promotes the post's most-enriched link to chunk 2 even if that URL does not appear in chunk 2's text.
 
-## Extractive (no setup required)
+## Extractive (no external service)
 
 The extractive backend uses [sumy](https://github.com/miso-belica/sumy)'s
 KL-divergence and LSA algorithms to select the most representative sentences from
-the article. It is always available and requires no external services.
+the article. It needs no external service, but it needs the nltk tokenizer data
+`punkt_tab`, which `pip` does not install. `install.sh` downloads it into the
+virtualenv. After a manual `pip install` (for example in a development checkout), run
+once:
+
+```bash
+python -m nltk.downloader punkt_tab
+```
+
+Without the data the extractive step raises `LookupError`.
 
 Quality: sentences are extracted verbatim — accurate but mechanical. Sufficient for
 factual academic abstracts; less suitable for opinion pieces or articles that require
@@ -234,7 +243,7 @@ curl http://127.0.0.1:13305/v1/models  # currently loaded
 
 scholarposter calls the [agy (Antigravity CLI)](https://github.com/davdittrich/agy)
 via `agy --print` for non-interactive summarization. agy sends the text to a cloud
-service, where a Gemini model summarizes it. The call runs in an empty temporary
+service, which summarizes it. The call runs in an empty temporary
 directory with `--sandbox --mode plan`: the sandbox restricts terminal access and
 plan mode keeps agy from acting on the text. The page text still appears in the
 process list as an argument while the call runs.
@@ -272,7 +281,7 @@ backends = ["agy", "extractive"]
 
 [enrichment.summarization.agy]
 model = "gemini-3-flash-preview"   # fast and cheap; or "" for CLI default
-timeout_seconds = 30
+timeout_seconds = 90               # whole agy process; cloud calls take 25 to 50 s
 ```
 
 ### Model selection

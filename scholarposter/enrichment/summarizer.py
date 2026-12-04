@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import time as _time
 from math import sqrt
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 from loguru import logger
@@ -15,7 +15,7 @@ from sumy.parsers.plaintext import PlaintextParser
 from sumy.summarizers.kl import KLSummarizer
 from sumy.summarizers.lsa import LsaSummarizer
 
-from scholarposter.config import SummarizationConfig
+from scholarposter.config import SummarizationConfig, SummarizerBackend
 from scholarposter.agy_client import AGY_AVAILABLE, AgyUsage, summarize_via_agy
 
 _LANGUAGE = "english"
@@ -24,6 +24,19 @@ _MIN_SENTENCES = 3
 _MIN_SENTENCE_CHARS = 40  # Minimum chars to include a sentence in summary
 
 _MAX_STDIN_BYTES = 50_000  # 50 KB — safe for LLM context windows
+# Worst case for math-heavy or non-English text. English is about 4 bytes per token.
+_BYTES_PER_TOKEN = 2
+
+
+def _head(text: str, max_bytes: int) -> str:
+    """Return the first max_bytes UTF-8 bytes of text, cut on a character boundary."""
+    data = text.encode("utf-8")
+    return text if len(data) <= max_bytes else data[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _fail(backend: str, reason: str) -> None:
+    """Log why a backend gave no summary. The one owner of the failure message."""
+    logger.warning("Summarizer: {} failed: {}", backend, reason)
 
 
 def _collect_sentences(sentences, min_chars: int = _MIN_SENTENCE_CHARS) -> str:
@@ -173,7 +186,7 @@ def summarize_lemonade(
             load_timeout=load_timeout,
         )
         if not model:
-            logger.warning("Summarizer: {} failed: {}", "lemonade", "no model available")
+            _fail("lemonade", "no model available")
             return None
     try:
         response = httpx.post(
@@ -192,10 +205,10 @@ def summarize_lemonade(
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"].strip()
     except Exception as exc:
-        logger.warning("Summarizer: {} failed: {}", "lemonade", type(exc).__name__)
+        _fail("lemonade", type(exc).__name__)
         return None
     if not content:
-        logger.warning("Summarizer: {} failed: {}", "lemonade", "empty content")
+        _fail("lemonade", "empty content")
         return None
     return content
 
@@ -215,7 +228,7 @@ def summarize_ollama(
     think_off, think=false. A response that still holds "</think>" keeps only
     the text after the last one. Returns None after a WARNING on failure.
     """
-    body: dict = {
+    body: dict[str, Any] = {
         "model": model,
         "prompt": f"{prompt}\n\n{text}",
         "stream": False,
@@ -228,11 +241,11 @@ def summarize_ollama(
         response.raise_for_status()
         content = response.json()["response"]
     except Exception as exc:
-        logger.warning("Summarizer: {} failed: {}", "ollama", type(exc).__name__)
+        _fail("ollama", type(exc).__name__)
         return None
     content = content.rsplit("</think>", 1)[-1].strip()
     if not content:
-        logger.warning("Summarizer: {} failed: {}", "ollama", "empty content")
+        _fail("ollama", "empty content")
         return None
     return content
 
@@ -288,7 +301,7 @@ def summarize_extractive(
 
 def summarize(
     text: str,
-    backends: list[str],
+    backends: list[SummarizerBackend],
     max_chars: int,
     prompt: str,
     config: SummarizationConfig,
@@ -301,9 +314,8 @@ def summarize(
     backend_name is the backend used, and usage is an AgyUsage object (if agy was used).
     """
     # FR-20d: truncate input to safe byte limit
-    text_bytes = text.encode("utf-8")
-    if len(text_bytes) > _MAX_STDIN_BYTES:
-        text = text_bytes[:_MAX_STDIN_BYTES].decode("utf-8", errors="ignore")
+    text = _head(text, _MAX_STDIN_BYTES)
+    prompt_bytes = len(prompt.encode("utf-8"))
 
     result: Optional[str] = None
     used_backend: Optional[str] = None
@@ -321,7 +333,7 @@ def summarize(
             )
         elif b == "lemonade":
             result = summarize_lemonade(
-                text,
+                _head(text, config.lemonade.ctx_size * _BYTES_PER_TOKEN - prompt_bytes),
                 model=config.lemonade.model,
                 host=config.lemonade.host,
                 prompt=prompt,
@@ -332,7 +344,7 @@ def summarize(
             )
         elif b == "ollama":
             result = summarize_ollama(
-                text,
+                _head(text, config.ollama.num_ctx * _BYTES_PER_TOKEN - prompt_bytes),
                 model=config.ollama.model,
                 host=config.ollama.host,
                 prompt=prompt,

@@ -88,7 +88,7 @@ Backends are tried in list order; the first non-empty result wins. An old
 | Key | Default | Description |
 |-----|---------|-------------|
 | `model` | `""` | Model name passed to `agy` (empty = CLI default); e.g. `"gemini-3-flash-preview"` |
-| `timeout_seconds` | `30` | Timeout for the `agy` subprocess |
+| `timeout_seconds` | `90` | Timeout for the whole `agy` subprocess (measured cloud calls: 24 to 49 s) |
 
 ### `[enrichment.summarization.lemonade]`
 
