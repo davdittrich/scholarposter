@@ -51,7 +51,7 @@ _OLD_SUMMARIZATION_KEYS_MESSAGE = (
 
 
 class AgySummarizationConfig(BaseModel):
-    model: str = ""  # empty = CLI default; e.g. "gemini-3-flash-preview"
+    model: str = ""  # empty = CLI default; e.g. "gemini-4-hydrogen-low"
     timeout_seconds: int = 90  # whole agy process; cloud calls took 24 to 49 s
 
 

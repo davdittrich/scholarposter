@@ -36,7 +36,7 @@ See [filtering.md](filtering.md) for evaluation order, content type definitions,
 | Key | Default | Description |
 |-----|---------|-------------|
 | `enabled` | `true` | Upload images when present; set `false` to suppress media |
-| `max_image_size_kb` | `950` | Images are JPEG-resized to fit (example config suggests 5000 for LinkedIn) |
+| `max_image_size_kb` | `950` | Bluesky images are JPEG-resized to fit; the LinkedIn adapter uploads the original bytes and ignores this key |
 
 ### `[[platforms.<name>.hashtag_rules]]`
 
@@ -87,7 +87,7 @@ Backends are tried in list order; the first non-empty result wins. An old
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `model` | `""` | Model name passed to `agy` (empty = CLI default); e.g. `"gemini-3-flash-preview"` |
+| `model` | `""` | Model name passed to `agy` (empty = CLI default); e.g. `"gemini-4-hydrogen-low"` (list ids with `agy models`) |
 | `timeout_seconds` | `90` | Timeout for the whole `agy` subprocess (measured cloud calls: 24 to 49 s) |
 
 ### `[enrichment.summarization.lemonade]`

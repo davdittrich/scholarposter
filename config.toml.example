@@ -38,7 +38,7 @@ require_hashtags = []
 
 [platforms.linkedin.media]
 enabled = true
-max_image_size_kb = 5000
+max_image_size_kb = 950  # not applied: the LinkedIn adapter uploads the original bytes
 # OAuth callback port: use --port flag with 'scholarposter auth linkedin' (default 8080)
 
 [enrichment.crossref]
@@ -82,7 +82,7 @@ num_ctx = 32768  # context window sent as options.num_ctx (tokens)
 think_off = true  # send think:false; verified on LFM3 only, set false for a non-reasoning model
 
 [enrichment.summarization.agy]
-model = ""  # e.g. "gemini-3-flash-preview"; empty = CLI default
+model = ""  # e.g. "gemini-4-hydrogen-low" (see `agy models`); empty = CLI default
 timeout_seconds = 90  # whole agy process; cloud calls take 25 to 50 s
 
 [enrichment.summarization.extractive]

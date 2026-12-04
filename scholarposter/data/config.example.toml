@@ -47,7 +47,7 @@ require_hashtags = []
 
 [platforms.linkedin.media]
 enabled = true
-max_image_size_kb = 950
+max_image_size_kb = 950  # not applied: the LinkedIn adapter uploads the original bytes
 
 # --- Enrichment ---
 
@@ -96,7 +96,7 @@ num_ctx = 32768
 think_off = true
 
 [enrichment.summarization.agy]
-model = ""  # e.g. "gemini-3-flash-preview"; empty = CLI default
+model = ""  # e.g. "gemini-4-hydrogen-low" (see `agy models`); empty = CLI default
 timeout_seconds = 90
 
 [enrichment.summarization.extractive]

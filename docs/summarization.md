@@ -282,16 +282,16 @@ agy --print "Summarize in one sentence: The sky is blue because of Rayleigh scat
 backends = ["agy", "extractive"]
 
 [enrichment.summarization.agy]
-model = "gemini-3-flash-preview"   # fast and cheap; or "" for CLI default
+model = "gemini-4-hydrogen-low"    # Hydrogen tier, low effort; or "" for CLI default
 timeout_seconds = 90               # whole agy process; cloud calls take 25 to 50 s
 ```
 
 ### Model selection
 
-| Model | Speed | Cost | Best for |
+| Model | Tier | Effort | Best for |
 |-------|-------|------|----------|
-| `gemini-3-flash-preview` | Fast | Low | Summarization, triage |
-| `gemini-3.1-pro-preview` | Slower | Higher | Complex analysis |
+| `gemini-4-hydrogen-low` | Hydrogen tier | Low effort | Summarization, triage |
+| `gemini-4-carbon-high` | Carbon tier | High effort | Complex analysis |
 | `""` (empty) | CLI default | Varies | Use whatever CLI is configured with |
 
 ### Graceful degradation
@@ -318,8 +318,8 @@ systemctl enable --now ollama
 | Model | Pull command | RAM needed | Best for |
 |-------|-------------|-----------|----------|
 | `hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M` | `ollama pull hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M` | ~1.2 GB | Default; small and fast on CPU |
-| `gemma3:9b` | `ollama pull gemma3:9b` | ~6 GB | Strong instruction following; set `think_off = false` |
-| `phi4:3.8b` | `ollama pull phi4:3.8b` | ~3 GB | Lightweight; set `think_off = false` |
+| `gemma3:12b` | `ollama pull gemma3:12b` | ~8.2 GB (model file) | Strong instruction following; set `think_off = false` |
+| `phi4-mini:3.8b` | `ollama pull phi4-mini:3.8b` | ~2.5 GB (model file) | Lightweight; set `think_off = false` |
 
 ### Verify
 
