@@ -288,6 +288,18 @@ crontab -e
 PATH=/usr/local/bin:/usr/bin:/bin:/home/user/.local/bin
 ```
 
+### Migrating an existing crontab (log file moved)
+
+The log file named by `[logging] file` now resolves against the config directory, as documented. Before, a relative path such as the default `scholarposter.log` landed in the directory cron ran from, usually `$HOME`. An old crontab that redirects cron output to `<config dir>/scholarposter.log` now shares that file with the loguru log, and the two writers corrupt log rotation.
+
+Edit the crontab once (`crontab -e`) and change the redirect target from `scholarposter.log` to `scholarposter.cron.log`:
+
+```
+>> /home/user/scholarposter/scholarposter.cron.log 2>&1
+```
+
+Re-running `install.sh` does not change an existing crontab. If an old `scholarposter.log` sits in your home directory, you can delete it.
+
 ---
 
 ## Notifications
