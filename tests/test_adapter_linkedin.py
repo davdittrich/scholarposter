@@ -250,7 +250,6 @@ class TestArticleThumbnailAndTitle:
         )
         link = LinkEnrichment(
             original_url="https://example.com/paper",
-            thumbnail_url="https://example.com/img.jpg",
             thumbnail_bytes=None,
         )
         post = make_post("link post", links=[link])

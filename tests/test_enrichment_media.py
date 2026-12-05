@@ -10,7 +10,6 @@ from PIL import Image
 
 from scholarposter.enrichment.media import (
     resize_image,
-    convert_to_jpeg,
     download_media,
 )
 
@@ -59,31 +58,6 @@ class TestResizeImage:
     def test_invalid_bytes_raises(self) -> None:
         with pytest.raises(Exception):
             resize_image(b"not an image", max_size_kb=100, max_dims=(512, 512))
-
-
-class TestConvertToJpeg:
-    def test_converts_png_to_jpeg(self) -> None:
-        png_bytes = make_png_bytes()
-        result = convert_to_jpeg(png_bytes)
-        assert isinstance(result, bytes)
-        img = Image.open(io.BytesIO(result))
-        assert img.format == "JPEG"
-
-    def test_jpeg_input_returns_jpeg(self) -> None:
-        jpeg_bytes = make_jpeg_bytes()
-        result = convert_to_jpeg(jpeg_bytes)
-        img = Image.open(io.BytesIO(result))
-        assert img.format == "JPEG"
-
-    def test_invalid_bytes_raises(self) -> None:
-        with pytest.raises(Exception):
-            convert_to_jpeg(b"not an image")
-
-    def test_output_is_rgb(self) -> None:
-        png_bytes = make_png_bytes()
-        result = convert_to_jpeg(png_bytes)
-        img = Image.open(io.BytesIO(result))
-        assert img.mode == "RGB"
 
 
 def _serve(handler):

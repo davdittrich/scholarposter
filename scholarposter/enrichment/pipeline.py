@@ -10,7 +10,7 @@ from scholarposter.config import EnrichmentConfig
 from scholarposter.enrichment.doi import detect_dois, lookup_doi
 from scholarposter.enrichment.html import extract_og_tags, extract_body_text
 from scholarposter.enrichment.media import _fetch, download_media
-from scholarposter.enrichment.pdf import extract_pdf_metadata, extract_pdf_text
+from scholarposter.enrichment.pdf import extract_pdf
 from scholarposter.enrichment.summarizer import summarize
 from scholarposter.enrichment.url import unshorten_url, detect_content_type, classify_link_type
 from scholarposter.models import LinkEnrichment, LinkType, UnifiedPost
@@ -244,7 +244,6 @@ class EnrichmentPipeline:
                 updates["description"] = og["description"]
             if og.get("image"):
                 thumb_url = urljoin(url, og["image"])
-                updates["thumbnail_url"] = thumb_url
                 try:
                     thumb_bytes = download_media(thumb_url, timeout=10, accept=_IMAGE_TYPES)
                     if thumb_bytes:
@@ -275,20 +274,15 @@ class EnrichmentPipeline:
 
         updates: dict = {}
         try:
-            meta = extract_pdf_metadata(pdf_bytes)
+            meta, text = extract_pdf(pdf_bytes)
             if meta.get("title"):
                 updates["title"] = meta["title"]
             if meta.get("description"):
                 updates["description"] = meta["description"]
-        except Exception as e:
-            logger.warning(f"PDF metadata extraction failed: {e}")
-
-        try:
-            text = extract_pdf_text(pdf_bytes)
             if text:
                 updates["body_text"] = text
         except Exception as e:
-            logger.warning(f"PDF text extraction failed: {e}")
+            logger.warning(f"PDF extraction failed: {e}")
 
         return link.model_copy(update=updates)
 

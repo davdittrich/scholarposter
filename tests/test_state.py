@@ -252,14 +252,6 @@ class TestUpdatePlatformStateMerge:
         assert state["linkedin"]["auth_status"] == "auth_expired"
         assert state["linkedin"]["last_toot_id"] == 999
 
-    def test_refresh_failure_count_preserved(self, state_dir):
-        mgr = StateManager(state_dir=state_dir)
-        with mgr.lock():
-            mgr.update_platform_state("linkedin", PlatformState(refresh_failure_count=2))
-            mgr.update_platform_state("linkedin", PlatformState(last_status="posted"))
-        state = mgr.load_state()
-        assert state["linkedin"]["refresh_failure_count"] == 2
-
     def test_refresh_warning_cleared_by_explicit_none(self, state_dir):
         from datetime import date
         mgr = StateManager(state_dir=state_dir)

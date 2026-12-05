@@ -145,8 +145,7 @@ class TestEnrichmentPipeline:
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/paper.pdf"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
             patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake"),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={"title": "PDF Title", "description": "PDF Desc"}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value="PDF body text here"),
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({"title": "PDF Title", "description": "PDF Desc"}, "PDF body text here")),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
         ):
             post = make_post(urls=["https://example.com/paper.pdf"])
@@ -194,7 +193,6 @@ class TestThumbnailDownload:
             post = make_post(urls=["https://example.com/paper"])
             result = pipeline.enrich(post)
             assert result.links[0].thumbnail_bytes is None
-            assert result.links[0].thumbnail_url == "https://example.com/thumb.jpg"
 
 
 class TestDoiDedup:
@@ -245,11 +243,12 @@ class TestUrlJoinResolution:
             }),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=""),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
-            patch("scholarposter.enrichment.pipeline.download_media", return_value=b"thumb"),
+            patch("scholarposter.enrichment.pipeline.download_media", return_value=b"thumb") as mock_dl,
         ):
             post = make_post(urls=["https://example.com/article/123"])
             result = pipeline.enrich(post)
-            assert result.links[0].thumbnail_url == "https://example.com/images/thumb.jpg"
+            assert mock_dl.call_args.args[0] == "https://example.com/images/thumb.jpg"
+            assert result.links[0].thumbnail_bytes == b"thumb"
 
     def test_absolute_og_image_unchanged(self, state):
         """urljoin is a no-op for absolute URLs — no regression."""
@@ -268,11 +267,12 @@ class TestUrlJoinResolution:
             }),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=""),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
-            patch("scholarposter.enrichment.pipeline.download_media", return_value=b"thumb"),
+            patch("scholarposter.enrichment.pipeline.download_media", return_value=b"thumb") as mock_dl,
         ):
             post = make_post(urls=["https://example.com/article/123"])
             result = pipeline.enrich(post)
-            assert result.links[0].thumbnail_url == "https://cdn.example.com/thumb.jpg"
+            assert mock_dl.call_args.args[0] == "https://cdn.example.com/thumb.jpg"
+            assert result.links[0].thumbnail_bytes == b"thumb"
 
 
 class TestHtmlSizeGuard:
@@ -314,8 +314,7 @@ class TestInputCaps:
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
             patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake") as mock_dl,
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value="pdf text") as mock_text,
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({}, "pdf text")) as mock_text,
         ):
             pipeline.enrich(make_post(urls=[self._PDF_URL]))
         return mock_dl, mock_text
@@ -355,7 +354,7 @@ class TestInputCaps:
         assert mock_og.call_args.args[0] == "Caf\xe9".encode("latin-1")
         assert mock_body.call_args.args[0] == "Caf\xe9".encode("latin-1")
 
-    def test_enrich_pdf_passes_caps_and_no_max_pages(self, config, state):
+    def test_enrich_pdf_passes_caps(self, config, state):
         mock_dl, mock_text = self._run_pdf(config, state)
         mock_dl.assert_called_once_with(self._PDF_URL, timeout=30, max_bytes=500_000_000,
                                        accept=("application/pdf", "application/octet-stream"))
@@ -369,8 +368,7 @@ class TestInputCaps:
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value=self._PDF_URL),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value=None),
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({}, None)),
             patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client) as mock_cls,
         ):
             pipeline.enrich(make_post(urls=[self._PDF_URL]))
@@ -397,8 +395,7 @@ class TestLinkTypeClassification:
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/paper.pdf"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
             patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake"),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={"title": "T"}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value="text"),
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({"title": "T"}, "text")),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
         ):
             post = make_post(urls=["https://example.com/paper.pdf"])
@@ -442,8 +439,7 @@ class TestLinkTypeClassification:
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/paper.pdf"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value=None),
             patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake"),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value=None),
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({}, None)),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
         ):
             post = make_post(urls=["https://t.co/shortlink"])
@@ -550,8 +546,7 @@ class TestStage25ProgressiveGating:
                 "title": "PDF Title", "abstract": long_abstract,
             }),
             patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake") as mock_dl,
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value="pdf text"),
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({}, "pdf text")),
         ):
             post = make_post(urls=["https://example.com/paper.pdf"])
             result = pipeline.enrich(post)
@@ -572,8 +567,7 @@ class TestStage25ProgressiveGating:
                 "title": "PDF Title", "abstract": short_abstract,
             }),
             patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake") as mock_dl,
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value="pdf text"),
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({}, "pdf text")),
         ):
             post = make_post(urls=["https://example.com/paper.pdf"])
             result = pipeline.enrich(post)
@@ -590,8 +584,7 @@ class TestStage25ProgressiveGating:
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
             patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake") as mock_dl,
-            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
-            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value="pdf text"),
+            patch("scholarposter.enrichment.pipeline.extract_pdf", return_value=({}, "pdf text")),
         ):
             post = make_post(urls=["https://example.com/paper.pdf"])
             result = pipeline.enrich(post)

@@ -10,7 +10,6 @@ from pathlib import Path
 
 import httpx
 import typer
-from loguru import logger
 
 from scholarposter.auth.callback import (
     OAuthError,

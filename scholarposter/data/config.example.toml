@@ -138,7 +138,6 @@ bibliography_file = "bibliography.json"
 [audit]
 enabled = false
 file = "audit.jsonl"
-min_report_sample = 3
 rotation_max_mb = 50
 retention_days = 365
 
@@ -146,7 +145,6 @@ retention_days = 365
 
 [discovery]
 enabled = false
-sources = ["openalex"]
 modes = ["cited-by", "cites"]
 limit = 20
 digest_email = ""

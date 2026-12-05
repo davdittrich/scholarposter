@@ -1,6 +1,6 @@
 # Secrets — NEVER commit these
 .env
-config.py
+/config.py
 credentials.json
 *.secret
 
@@ -10,6 +10,8 @@ state.json
 state.json.tmp
 cache.json
 cache.json.tmp
+discovery_cache.json
+*.json.lock
 bibliography.json
 scholarposter.lock
 audit.jsonl

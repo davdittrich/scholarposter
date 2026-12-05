@@ -317,7 +317,6 @@ credentials_file = "pytooter_usercred.secret"
 [audit]
 enabled = true
 file = "my_audit.jsonl"
-min_report_sample = 5
 rotation_max_mb = 100
 retention_days = 180
 """
@@ -329,7 +328,6 @@ credentials_file = "pytooter_usercred.secret"
 
 [discovery]
 enabled = true
-sources = ["openalex"]
 modes = ["cited-by"]
 limit = 50
 digest_email = "user@example.com"
@@ -387,7 +385,6 @@ class TestAuditConfig:
         cfg = AuditConfig()
         assert cfg.enabled is False
         assert cfg.file == "audit.jsonl"
-        assert cfg.min_report_sample == 3
         assert cfg.rotation_max_mb == 50
         assert cfg.retention_days == 365
 
@@ -396,7 +393,6 @@ class TestAuditConfig:
         p.write_text(AUDIT_TOML)
         cfg = load_config(p)
         assert cfg.audit.enabled is True
-        assert cfg.audit.min_report_sample == 5
         assert cfg.audit.rotation_max_mb == 100
         assert cfg.audit.retention_days == 180
 
@@ -449,7 +445,6 @@ class TestDiscoveryConfig:
     def test_defaults(self):
         cfg = DiscoveryConfig()
         assert cfg.enabled is False
-        assert cfg.sources == ["openalex"]
         assert cfg.modes == ["cited-by", "cites"]
         assert cfg.limit == 20
         assert cfg.digest_email is None
@@ -474,7 +469,6 @@ class TestDiscoveryConfig:
     def test_toml_without_discovery_section_uses_defaults(self, minimal_config_file):
         cfg = load_config(minimal_config_file)
         assert cfg.discovery.enabled is False
-        assert cfg.discovery.sources == ["openalex"]
 
     def test_extra_keys_silently_ignored(self, tmp_path):
         p = tmp_path / "config.toml"
@@ -557,7 +551,6 @@ enabled = true
 [audit]
 enabled = true
 file = "audit.jsonl"
-min_report_sample = 3
 
 [discovery]
 enabled = true
@@ -571,7 +564,6 @@ oa_weight = 1.5
         cfg = load_config(p)
         assert cfg.enrichment.progressive.enabled is True
         assert cfg.audit.enabled is True
-        assert cfg.audit.min_report_sample == 3
         assert cfg.discovery.enabled is True
         assert cfg.discovery.limit == 10
         assert cfg.discovery.ranking.oa_weight == 1.5
