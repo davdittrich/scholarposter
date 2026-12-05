@@ -5,6 +5,7 @@ import math
 
 from scholarposter.config import DiscoveryRankingConfig
 from scholarposter.discovery import CandidatePaper
+from scholarposter.enrichment.doi import normalize_doi
 
 
 def score(paper: CandidatePaper, config: DiscoveryRankingConfig) -> float:
@@ -31,6 +32,7 @@ def rank(
     scored = [(p, score(p, config)) for p in papers]
     best: dict[str, tuple[CandidatePaper, float]] = {}
     for p, s in scored:
-        if p.doi not in best or s > best[p.doi][1]:
-            best[p.doi] = (p, s)
+        key = normalize_doi(p.doi)
+        if key not in best or s > best[key][1]:
+            best[key] = (p, s)
     return [p for p, _ in sorted(best.values(), key=lambda x: x[1], reverse=True)][:limit]

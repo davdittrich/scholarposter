@@ -10,6 +10,7 @@ from loguru import logger
 from scholarposter.config import DiscoveryConfig
 from scholarposter.discovery import CandidatePaper
 from scholarposter.discovery.cache import DiscoveryCache
+from scholarposter.enrichment.doi import normalize_doi
 
 _OPENALEX_BASE = "https://api.openalex.org"
 
@@ -52,7 +53,7 @@ def _compute_age_years(year: Optional[int]) -> float:
 
 def _parse_to_candidate(work: dict, mode: str) -> Optional[CandidatePaper]:
     """Parse an OpenAlex work dict into a CandidatePaper. Returns None on missing required fields."""
-    doi = (work.get("doi") or "").replace("https://doi.org/", "").strip()
+    doi = normalize_doi(work.get("doi") or "")
     if not doi or not work.get("title"):
         return None
     oa_id_url = (work.get("id") or "")
@@ -137,7 +138,7 @@ def cited_by(
     Results are deduplicated and filtered against bibliography_dois.
     Per-seed failures are logged at WARNING and skipped; other seeds continue.
     """
-    bib_dois = bibliography_dois or set()
+    bib_dois = {normalize_doi(d) for d in bibliography_dois or ()}
     results: list[CandidatePaper] = []
     headers = _make_headers(email)
 
@@ -187,7 +188,7 @@ def cites(
 
     No Crossref calls are made.  Per-seed failures logged at WARNING and skipped.
     """
-    bib_dois = bibliography_dois or set()
+    bib_dois = {normalize_doi(d) for d in bibliography_dois or ()}
     results: list[CandidatePaper] = []
     headers = _make_headers(email)
 
@@ -242,7 +243,7 @@ def co_cited(
     Traversal: for each seed, fetch citing papers → collect their referenced_works
     → rank by co-citation frequency → batch-fetch top candidates.
     """
-    bib_dois = bibliography_dois or set()
+    bib_dois = {normalize_doi(d) for d in bibliography_dois or ()}
     headers = _make_headers(email)
     co_counts: dict[str, int] = {}  # OpenAlex W-id → co-citation frequency
 

@@ -11,6 +11,7 @@ from typing import Any, Generator, Optional
 
 from loguru import logger
 
+from scholarposter.enrichment.doi import normalize_doi
 from scholarposter.models import BibliographyEntry, PlatformState
 
 
@@ -131,15 +132,24 @@ class StateManager:
     # -------------------------------------------------------------------------
 
     def load_bibliography(self) -> list[dict]:
-        """Load bibliography entries. Returns [] on missing/corrupt file."""
-        if not self._bibliography_path.exists():
+        """Load bibliography entries. [] if the file is missing.
+
+        A corrupt or non-list file is moved to `<name>.bak` (unless one exists, then it
+        stays) and raises ValueError, so the data is never overwritten.
+        """
+        path = self._bibliography_path
+        if not path.exists():
             return []
         try:
-            with open(self._bibliography_path) as f:
-                return json.load(f)
-        except (json.JSONDecodeError, ValueError) as e:
-            logger.warning(f"bibliography.json corrupt, treating as empty: {e}")
-            return []
+            data = json.loads(path.read_text())
+            if not isinstance(data, list):
+                raise ValueError(f"expected a JSON list, got {type(data).__name__}")
+            return data
+        except ValueError as e:  # JSONDecodeError and UnicodeDecodeError subclass it
+            bak = path.with_name(path.name + ".bak")
+            if not bak.exists():
+                os.replace(path, bak)
+            raise ValueError(f"{path} is corrupt ({e}); original kept at {bak}") from e
 
     def _save_bibliography(self, data: list) -> None:
         self._atomic_write(self._bibliography_path, data)
@@ -150,10 +160,11 @@ class StateManager:
             logger.warning("append_bibliography called without holding lock")
         bib = self.load_bibliography()
         entry_dict = entry.model_dump(mode="json")
+        key = normalize_doi(entry.doi)
         for existing in bib:
-            if existing.get("doi") == entry.doi:
+            if normalize_doi(existing.get("doi") or "") == key:
                 old_platforms = existing.get("platforms", [])
-                existing["platforms"] = list(set(old_platforms + entry.platforms))
+                existing["platforms"] = list(dict.fromkeys(old_platforms + entry.platforms))
                 break
         else:
             bib.append(entry_dict)
