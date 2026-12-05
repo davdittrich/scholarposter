@@ -397,6 +397,14 @@ It is sent as the system prompt; the article text follows as the user input.
 A long text is summarized in chunks with a built-in prompt; your prompt applies to
 the final call only (a text that fits one call gets your prompt directly).
 
+Every LLM backend gets one more instruction after your prompt. It asks for five
+versions of the summary, one per line, from the most detailed to the shortest. A
+small model cannot count characters, so the code counts: it takes the longest line of
+at most `max_chars` characters, a complete sentence before a fragment. Think blocks,
+list numbers and length notes such as `*(152 characters)*` are removed first. If no
+line fits, the shortest line is cut at a word boundary and ends in `…`. Your prompt
+needs no edit.
+
 ```toml
 [enrichment.summarization]
 prompt = "In one sentence, describe the main finding of this research for a non-specialist audience."

@@ -16,7 +16,7 @@ from sumy.summarizers.kl import KLSummarizer
 from sumy.summarizers.lsa import LsaSummarizer
 
 from scholarposter.config import SummarizationConfig, SummarizerBackend
-from scholarposter.agy_client import AGY_AVAILABLE, AgyUsage, BackendDown, summarize_via_agy
+from scholarposter.agy_client import AGY_AVAILABLE, AgyUsage, BackendDown, _LENGTH_NOTE, summarize_via_agy
 
 _LANGUAGE = "english"
 # Minimum sentence count before extractive summarization is attempted
@@ -33,8 +33,24 @@ _DETAIL_PROMPT = (
 # A bound keeps the joined chunk summaries well under the budget: without it they filled it.
 _CHUNK_PROMPT = _DETAIL_PROMPT + " Write at most a quarter of the length of the input."
 _REDUCE_PROMPT = _DETAIL_PROMPT + " Write at most half the length of the input."
-# Added to the user prompt: LFM3 otherwise opens with a label line and Markdown.
-_PLAIN = " Reply with the summary only: no title, no label, no Markdown."
+_CHARS_PER_WORD = 12  # a safe 12 characters per word: the last, shortest version then fits max_chars
+_THINK = re.compile(r"(?s)<think>.*?</think>")
+_LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+
+
+def _ladder(max_chars: int) -> str:
+    """The suffix of the final prompt.
+
+    A small model cannot count characters (LFM3-1.7B wrote 2-3 times the limit however the limit was worded),
+    so it writes five versions of falling length and _pick takes the longest that fits. Without labels:
+    LFM3 otherwise opens with a label line and Markdown.
+    """
+    return (
+        " Write 5 different versions, one per line, from the most detailed to the shortest."
+        " Each version is shorter than the one before; the last has at most"
+        f" {max(1, max_chars // _CHARS_PER_WORD)} words."
+        " Reply with the lines only: no numbering, no label, no Markdown."
+    )
 _SECTION = re.compile(r"(?m)^(?=#{1,6}\s)")
 _PARAGRAPH = re.compile(r"\n\s*\n")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])")
@@ -62,6 +78,28 @@ def _cut(text: str, max_chars: int) -> str:
         return text
     head = text[: max(text.rfind(" ", 0, max_chars), 0)].rstrip()
     return (head or text[: max_chars - 1]) + "…"
+
+
+def _strip_think(text: str) -> str:
+    """Remove think blocks, and everything before a closing tag with no opening one. The one owner of the rule."""
+    return _THINK.sub("", text).rsplit("</think>", 1)[-1].strip()
+
+
+def _pick(text: str, max_chars: int) -> str:
+    """Pick the summary from the lines of a model reply. The one owner of the choice among versions.
+
+    Takes the longest line that fits max_chars, a complete sentence before a fragment. When none fits it
+    cuts the shortest line, which loses the least. Think blocks, list marks and length notes are stripped.
+    """
+    text = _strip_think(text)
+    lines = [_LIST_MARK.sub("", _LENGTH_NOTE.sub("", ln.strip())).strip() for ln in text.split("\n")]
+    lines = [ln for ln in lines if ln]
+    if not lines:
+        return ""
+    fits = [ln for ln in lines if len(ln) <= max_chars]
+    if fits:
+        return max(fits, key=lambda ln: (ln.endswith((".", "!", "?")), len(ln)))
+    return _cut(min(lines, key=len), max_chars)
 
 
 def _fail(backend: str, reason: str) -> None:
@@ -130,11 +168,12 @@ def _split(text: str, max_bytes: int) -> list[str]:
 
 
 def _map(chunks: list[str], call: Callable[[str, str], Optional[str]], prompt: str) -> Optional[str]:
-    """Summarize each chunk in order and join the summaries; None if any call returns None."""
+    """Summarize each chunk in order and join the summaries; None if any call returns None or only a think block."""
     parts = []
     for chunk in chunks:
         summary = call(chunk, prompt)
-        if summary is None:
+        summary = _strip_think(summary) if summary else None  # the next call must not read the model's thoughts
+        if not summary:
             return None
         parts.append(summary)
     return _SEPARATOR.join(parts)
@@ -477,7 +516,7 @@ def summarize(
     Returns (text, backend_name, usage) where text is the summary (or None if all backends fail),
     backend_name is the backend used, and usage is an AgyUsage object (if agy was used).
     """
-    prompt += _PLAIN
+    prompt += _ladder(max_chars)
     # The longest prompt any local call sends takes room out of the context twice: before and after the text.
     prompt_bytes = 2 * max(_blen(prompt), _blen(_REDUCE_PROMPT))
 
@@ -564,4 +603,6 @@ def summarize(
     if not result:
         return (None, None, None)
 
-    return (_cut(result, max_chars), used_backend, usage)
+    # Extractive output is one text of at most max_chars already; only a model reply holds versions to pick from.
+    summary = _cut(result, max_chars) if used_backend == "extractive" else _pick(result, max_chars)
+    return (summary, used_backend, usage) if summary else (None, None, None)

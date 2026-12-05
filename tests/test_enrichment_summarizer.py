@@ -181,12 +181,12 @@ class TestSummarize:
         assert len(result) == 3
 
     def test_the_final_prompt_forbids_labels_and_markdown(self) -> None:
-        from scholarposter.enrichment.summarizer import _PLAIN
+        from scholarposter.enrichment.summarizer import _ladder
         config = SummarizationConfig(backends=["lemonade"], max_chars=500)
         with patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="ok") as fn:
             summarize("text", backends=["lemonade"], max_chars=500, prompt="Sum:", config=config)
-        assert fn.call_args.kwargs["prompt"] == "Sum:" + _PLAIN
-        assert "no Markdown" in _PLAIN
+        assert fn.call_args.kwargs["prompt"] == "Sum:" + _ladder(500)
+        assert "no Markdown" in _ladder(500)
 
     def test_returns_none_when_all_backends_fail(self) -> None:
         """When all backends return None, summarize() returns (None, None, None)."""
@@ -814,17 +814,18 @@ class TestInputCappedToContext:
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_every_call_fits_ctx_minus_the_longest_prompt(self, backend: str) -> None:
-        from scholarposter.enrichment.summarizer import _REDUCE_PROMPT
-        budget = 400 - 2 * len(_REDUCE_PROMPT.encode())
-        sent = self._sent(backend, ctx=400)
+        from scholarposter.enrichment.summarizer import _REDUCE_PROMPT, _ladder
+        longest = max(len(_REDUCE_PROMPT.encode()), len((self.PROMPT + _ladder(150)).encode()))
+        budget = 1000 - 2 * longest
+        sent = self._sent(backend, ctx=1000)
         assert len(sent) > 1
         assert max(len(t.encode()) for t in sent) == budget
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_a_longer_user_prompt_sets_the_budget(self, backend: str) -> None:
-        sent = self._sent(backend, ctx=400, prompt="p" * 100)
-        from scholarposter.enrichment.summarizer import _PLAIN
-        assert max(len(t.encode()) for t in sent) == 400 - 2 * (100 + len(_PLAIN))
+        sent = self._sent(backend, ctx=1000, prompt="p" * 100)
+        from scholarposter.enrichment.summarizer import _ladder
+        assert max(len(t.encode()) for t in sent) == 1000 - 2 * (100 + len(_ladder(150)))
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_default_window_keeps_the_whole_input(self, backend: str) -> None:
@@ -1296,10 +1297,11 @@ class TestChunkedSummarize:
 
     @staticmethod
     def _cfg(backends, budget: int = 90):
-        from scholarposter.enrichment.summarizer import _REDUCE_PROMPT
+        from scholarposter.enrichment.summarizer import _REDUCE_PROMPT, _ladder
         cfg = SummarizationConfig(backends=backends, max_chars=500)
         cfg.lemonade.model = "m"
-        cfg.lemonade.ctx_size = 2 * len(_REDUCE_PROMPT.encode()) + budget
+        longest = max(len(_REDUCE_PROMPT.encode()), len(("Summarize:" + _ladder(500)).encode()))
+        cfg.lemonade.ctx_size = 2 * longest + budget
         cfg.ollama.num_ctx = cfg.lemonade.ctx_size
         return cfg
 
@@ -1452,3 +1454,79 @@ class TestChunkedSummarize:
         assert len(seen) > 2
         assert "M1999" in seen[-1]
         assert out[:2] == ("M1999", "lemonade")
+
+
+class TestCandidatePick:
+    """A small model cannot count characters: it writes several versions and the code picks one that fits."""
+
+    @staticmethod
+    def _run(reply: str, max_chars: int = 60, backend: str = "lemonade") -> str | None:
+        config = SummarizationConfig(backends=[backend], max_chars=max_chars)
+        target = {"lemonade": "summarize_lemonade", "ollama": "summarize_ollama"}[backend]
+        with patch(f"scholarposter.enrichment.summarizer.{target}", return_value=reply):
+            return summarize("text", backends=[backend], max_chars=max_chars, prompt="Sum:", config=config)[0]
+
+    def test_picks_the_longest_line_that_fits(self) -> None:
+        reply = "L" * 90 + ".\n" + "M" * 55 + ".\n" + "S" * 30 + "."
+        assert self._run(reply) == "M" * 55 + "."
+
+    def test_prefers_a_complete_sentence_over_a_longer_fragment(self) -> None:
+        reply = "Full sentence of thirty chars.\n" + "x" * 58
+        assert self._run(reply) == "Full sentence of thirty chars."
+
+    def test_no_line_fits_cuts_the_shortest_at_a_space(self) -> None:
+        reply = ("word " * 30).strip() + ".\n" + ("word " * 20).strip() + "."
+        out = self._run(reply)
+        assert out is not None and len(out) <= 60 and out.endswith("…")
+        assert out.startswith("word word")
+
+    def test_think_block_is_stripped_for_lemonade(self) -> None:
+        assert self._run("<think>plan the answer</think>Clean summary.") == "Clean summary."
+        assert self._run("reasoning text</think>Clean summary.") == "Clean summary."
+
+    def test_numbering_and_length_notes_are_stripped_per_line(self) -> None:
+        reply = "1. First version that is rather long. *(36 characters)*\n2) Second one. (11 characters)"
+        assert self._run(reply, max_chars=200) == "First version that is rather long."
+
+    def test_ollama_gets_the_same_pick(self) -> None:
+        assert self._run("A" * 90 + ".\n" + "Fits fine.", backend="ollama") == "Fits fine."
+
+    def test_the_final_prompt_asks_for_a_ladder_bounded_by_max_chars(self) -> None:
+        config = SummarizationConfig(backends=["lemonade"], max_chars=240)
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="ok.") as fn:
+            summarize("text", backends=["lemonade"], max_chars=240, prompt="Sum:", config=config)
+        sent = fn.call_args.kwargs["prompt"]
+        assert sent.startswith("Sum:") and "one per line" in sent and "at most 20 words" in sent
+
+    def test_extractive_output_is_not_picked_from(self) -> None:
+        config = SummarizationConfig(backends=["extractive"], max_chars=500)
+        with patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="Line one.\nLine two.") as _:
+            assert summarize("text", backends=["extractive"], max_chars=500, prompt="Sum:", config=config)[0] == "Line one.\nLine two."
+
+
+class TestChunkThinkBlocks:
+    """A think block in a chunk summary would feed the next call and the final pick."""
+
+    @staticmethod
+    def _cfg():
+        return TestChunkedSummarize._cfg(["lemonade", "extractive"])
+
+    def test_chunk_summaries_reach_the_next_call_without_think_blocks(self) -> None:
+        cfg, seen = self._cfg(), []
+
+        def lem(text, **kw):
+            seen.append(text)
+            return f"<think>plan</think>sum-{text[0]}"
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", side_effect=lem):
+            out = summarize(THREE_PARAS, backends=["lemonade"], max_chars=500,
+                            prompt="Summarize:", config=cfg, down=set())
+        assert len(seen) > 1 and not any("think" in t for t in seen)
+        assert out[0] is not None and "think" not in out[0]
+
+    def test_a_chunk_reply_of_only_a_think_block_fails_the_backend_call(self) -> None:
+        cfg = self._cfg()
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="<think>x</think>"), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            out = summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
+                            prompt="Summarize:", config=cfg, down=set())
+        assert out[:2] == ("ext", "extractive")

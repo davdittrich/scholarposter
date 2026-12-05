@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- Summaries no longer end mid-sentence in `…` as a rule. A small model cannot count characters: Lemonade wrote 285 to 517 characters for `max_chars = 150`, and every cut ended mid-sentence. The final call now asks every LLM backend for five versions of falling length, and the code picks the longest one of at most `max_chars`. Only when none fits, the shortest is cut. The instruction replaces "Reply with the summary only: no title, no label, no Markdown." and keeps the no-label rule. It takes about 160 more bytes per call than the old one, so a very small `ctx_size` leaves less room for text.
+- Lemonade replies with `<think>` blocks have them removed, as Ollama replies already had. This holds for the chunk summaries of a long text too: before, a think block in one reached the next call. A chunk reply that is only a think block counts as a failed call, and the chain moves to the next backend.
+- `*(N characters)*` notes from agy are removed from every line, not only at the end.
+
 ## 0.2.2 - 2026-12-05
 
 Upgrade notes: [docs/migration.md](docs/migration.md).

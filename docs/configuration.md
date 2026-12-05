@@ -75,7 +75,7 @@ backend setup.
 |-----|---------|-------------|
 | `enabled` | `true` | |
 | `backends` | `["lemonade", "ollama", "agy", "extractive"]` | Ordered list of `"lemonade"`, `"ollama"`, `"agy"`, `"extractive"`; no duplicates; the first answer wins. The default list can send text to cloud `agy`: remove `"agy"` to stay local |
-| `max_chars` | `150` | A summary over this length ends at a word boundary with `…`. The link card then cuts the description to 150 graphemes (title: 70) |
+| `max_chars` | `150` | The longest summary. The model writes five versions of falling length and the longest one that fits wins. Only when no version fits, the shortest one ends at a word boundary with `…`. The link card then cuts the description to 150 graphemes (title: 70) |
 | `prompt` | (academic summary prompt) | System prompt for LLM backends; default targets a one-sentence summary (~150 chars) for link card display |
 
 `max_chars` controls the link card description length (visible on Bluesky and LinkedIn). The summary appears only in the link card description, not appended to the post text. A three-tiered priority determines the card content: DOI-enriched links use the Crossref abstract; file links (PDFs) use the AI summary; web pages use the OG description with AI summary as fallback. See [summarization.md](summarization.md) for details.
