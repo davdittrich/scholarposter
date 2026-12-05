@@ -23,8 +23,6 @@ _LANGUAGE = "english"
 _MIN_SENTENCES = 3
 _MIN_SENTENCE_CHARS = 40  # Minimum chars to include a sentence in summary
 
-# Worst case for math-heavy or non-English text. English is about 4 bytes per token.
-_BYTES_PER_TOKEN = 2
 # One chunk for agy (about 500,000 tokens at the worst case, half of the default model's window)
 # and the input cap of the extractive backend.
 _MAX_CHUNK_BYTES = 1_000_000
@@ -484,6 +482,8 @@ def summarize(
                     if AGY_AVAILABLE:
                         logger.warning("Summarizer: sending text to cloud backend agy")
                 elif b == "lemonade":
+                    # ctx is in tokens. At the worst case of 2 bytes per token (math-heavy or non-English
+                    # text) the window holds 2 * ctx bytes; half stays free for the reply: ctx bytes.
                     max_bytes = config.lemonade.ctx_size - prompt_bytes
 
                     def call(t: str, p: str) -> Optional[str]:
