@@ -3,11 +3,13 @@
 Runs `agy` as a subprocess, in an empty temporary working directory, with
 `--sandbox --mode plan`. The prompt and the text go to stdin as one stream-json
 line, so they never show in the process list. agy is the Google Antigravity
-CLI: the text goes to a cloud service.
+CLI: the text goes to a cloud service, so the child gets an allowlisted
+environment (see _agy_env) and none of the other secrets in os.environ.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,6 +32,22 @@ class BackendDown(Exception):
         super().__init__(reason)
         self.reason = reason
         self.timeout = timeout
+
+
+_ENV_NAMES = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR",
+    "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
+})
+_ENV_PREFIXES = ("LC_", "XDG_", "AGY_", "ANTIGRAVITY_", "GOOGLE_", "GEMINI_")
+
+
+def _agy_env() -> dict[str, str]:
+    """Allowlisted copy of os.environ: agy is a cloud agent, so no other secret may reach it."""
+    return {k: v for k, v in os.environ.items()
+            if k in _ENV_NAMES or k.startswith(_ENV_PREFIXES)}
 
 
 @dataclass
@@ -79,6 +97,7 @@ def summarize_via_agy(
                 text=True,
                 timeout=timeout,
                 cwd=tmpdir,
+                env=_agy_env(),
             )
     except subprocess.TimeoutExpired:
         raise BackendDown(f"timed out after {timeout}s", timeout=True) from None
