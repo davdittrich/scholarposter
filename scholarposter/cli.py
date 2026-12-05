@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, NoReturn, Optional
 
 import typer
-from dotenv import find_dotenv, load_dotenv
+from dotenv import load_dotenv
 from loguru import logger
 from mastodon import Mastodon, MastodonAPIError
 
@@ -31,7 +31,7 @@ from scholarposter.notifications.ntfy import NtfyNotifier
 from scholarposter.auth.cli import auth_app
 from scholarposter.discovery.digest import format_table, send_digest
 from scholarposter.discovery.ranking import rank
-from scholarposter.state import StateManager
+from scholarposter.state import StateManager, parse_utc, read_records
 
 app = typer.Typer(help="Mastodon cross-poster for academics.")
 app.add_typer(auth_app, name="auth")
@@ -104,7 +104,6 @@ def _load_config_and_state(config: Path) -> tuple[StateManager, Optional[Any]]:
 
     Returns (state_mgr, cfg). A present config that fails validation exits 1 (no default-chain fallback).
     On any other config failure, returns (StateManager(), None).
-    On StateManager failure, returns (StateManager(), cfg) — config is preserved.
     """
     try:
         cfg = load_config(config)
@@ -112,25 +111,23 @@ def _load_config_and_state(config: Path) -> tuple[StateManager, Optional[Any]]:
         _exit_on_config_error(e)
     except Exception:
         return StateManager(), None
+    return StateManager.from_config(cfg, config.parent.resolve()), cfg
+
+
+def _load_bibliography_or_exit(state_mgr: StateManager) -> list[dict]:
+    """A corrupt bibliography file was moved to .bak: print that message and exit 1."""
     try:
-        state_dir = config.parent.resolve()
-        state_mgr = StateManager(
-            state_dir=state_dir,
-            state_file=Path(cfg.state.state_file).name,
-            cache_file=Path(cfg.state.cache_file).name,
-            bibliography_file=cfg.state.bibliography_file,
-        )
-        return state_mgr, cfg
-    except Exception:
-        return StateManager(), cfg
+        return state_mgr.load_bibliography()
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1)
 
 
-def _check_env_permissions(cfg=None) -> None:
-    """Warn if .env or credential files are world- or group-readable."""
+def _check_env_permissions(cfg, env_path: Path) -> None:
+    """Warn if the config-directory .env or the credentials file is world- or group-readable."""
     paths_to_check: list[str] = []
-    env_path = find_dotenv()
-    if env_path:
-        paths_to_check.append(env_path)
+    if env_path.exists():
+        paths_to_check.append(str(env_path))
     if cfg:
         cred = Path(cfg.mastodon.credentials_file)
         if cred.exists():
@@ -208,23 +205,9 @@ def run(
     log_file = None if dry_run or not cfg.logging.file else str(config.parent.resolve() / cfg.logging.file)
     setup_logging(level=log_level, log_file=log_file)
 
-    _check_env_permissions(cfg)
+    _check_env_permissions(cfg, env_path)
 
-    state_dir = config.parent.resolve()
-    state_mgr = StateManager(
-        state_dir=state_dir,
-        state_file=cfg.state.state_file,
-        cache_file=cfg.state.cache_file,
-        lock_file=cfg.state.lock_file,
-        audit_file=cfg.audit.resolved_file if cfg.audit.enabled else None,
-        bibliography_file=cfg.state.bibliography_file,
-        audit_rotation_max_bytes=(
-            cfg.audit.rotation_max_mb * 1024 * 1024 if cfg.audit.enabled else 0
-        ),
-        audit_retention_days=(
-            cfg.audit.retention_days if cfg.audit.enabled else 0
-        ),
-    )
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
 
     if not state_mgr.acquire_lock():
         # FR-40: lock held = another instance running; exit 0 (not an error for cron)
@@ -502,9 +485,7 @@ def status(
     log_level = "DEBUG" if verbose else ("WARNING" if quiet else (cfg.logging.level if cfg else "INFO"))
     setup_logging(level=log_level)
 
-    state_file = cfg.state.state_file if cfg else "state.json"
-    state_dir = config.parent.resolve() if cfg else Path(".")
-    state_mgr = StateManager(state_dir=state_dir, state_file=state_file)
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve()) if cfg else StateManager()
     state = state_mgr.load_state()
 
     if not state:
@@ -596,16 +577,9 @@ def retry(
         _exit_on_config_error(e)
     log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
     setup_logging(level=log_level)
-    _check_env_permissions(cfg)
+    _check_env_permissions(cfg, env_path)
 
-    state_dir = config.parent.resolve()
-    state_mgr = StateManager(
-        state_dir=state_dir,
-        state_file=cfg.state.state_file,
-        cache_file=cfg.state.cache_file,
-        lock_file=cfg.state.lock_file,
-        bibliography_file=cfg.state.bibliography_file,
-    )
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
 
     if not state_mgr.acquire_lock():
         # FR-40: lock held = another instance running; exit 0 (not an error)
@@ -911,7 +885,7 @@ def bibliography(
 ) -> None:
     """Export bibliography of shared papers."""
     state_mgr, _ = _load_config_and_state(config)
-    raw = state_mgr.load_bibliography()
+    raw = _load_bibliography_or_exit(state_mgr)
     if not raw:
         typer.echo("No bibliography entries yet.")
         return
@@ -1053,7 +1027,7 @@ def discover(
     else:
         resolved_modes = [mode]
 
-    bib = state_mgr.load_bibliography()
+    bib = _load_bibliography_or_exit(state_mgr)
     if not bib:
         typer.echo("No bibliography found. Share papers first with `scholarposter run`.",
                    err=True)
@@ -1219,36 +1193,20 @@ def audit_cmd(
 
     # Read and filter records
     records: list[dict] = []
-    with open(audit_path) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
+    for rec in read_records(audit_path):
+        if isinstance(rec, str):  # a corrupt line: not a record
+            continue
+        if platform and rec.get("platform") != platform:
+            continue
+        if status_filter and rec.get("status") != status_filter:
+            continue
+        ts = parse_utc(rec.get("timestamp"))
+        if ts is not None:  # an undatable record stays
+            if since_dt and ts < since_dt:
                 continue
-            try:
-                rec = json_mod.loads(line)
-            except json_mod.JSONDecodeError:
+            if until_dt and ts > until_dt:
                 continue
-            if platform and rec.get("platform") != platform:
-                continue
-            if status_filter and rec.get("status") != status_filter:
-                continue
-            if since_dt:
-                ts_str = rec.get("timestamp", "")
-                try:
-                    ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-                    if ts < since_dt:
-                        continue
-                except (ValueError, TypeError):
-                    pass
-            if until_dt:
-                ts_str = rec.get("timestamp", "")
-                try:
-                    ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-                    if ts > until_dt:
-                        continue
-                except (ValueError, TypeError):
-                    pass
-            records.append(rec)
+        records.append(rec)
 
     if limit is not None:
         records = records[:limit]
@@ -1311,8 +1269,6 @@ def sync_engagement_cmd(
     force: bool = typer.Option(False, "--force", help="Re-sync records already synced"),
 ) -> None:
     """Sync Bluesky likes/reposts into audit.jsonl (FR-93)."""
-    import fcntl
-
     from scholarposter.audit.engagement import sync_engagement
 
     try:
@@ -1329,20 +1285,12 @@ def sync_engagement_cmd(
         raise typer.Exit(code=1)
 
     audit_path = cfg.audit.resolved_file
-    lock_path = audit_path.with_suffix(".lock")
 
-    # Acquire exclusive lock; exit nonzero if another process holds it
-    try:
-        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_WRONLY)
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        try:
-            os.close(lock_fd)
-        except (OSError, UnboundLocalError):
-            pass  # os.open() failed — lock_fd unbound
-        # Do not unlink — the file belongs to the process that holds the lock.
+    # The run lock also guards audit.jsonl: both commands rewrite it. Exit nonzero on contention.
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
+    if not state_mgr.acquire_lock():
         typer.echo(
-            "Could not acquire audit lock — another process is running. "
+            "Could not acquire lock — another process is running. "
             "Try again shortly.",
             err=True,
         )
@@ -1370,18 +1318,7 @@ def sync_engagement_cmd(
             force=force,
         )
     finally:
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        try:
-            os.close(lock_fd)
-        except OSError:
-            pass
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        state_mgr.release_lock()
 
     prefix = "[dry-run] " if dry_run else ""
     typer.echo(
@@ -1483,12 +1420,7 @@ def set_watermark_cmd(
         typer.echo(f"Config error: {e}", err=True)
         raise typer.Exit(code=1)
 
-    state_dir = config.parent.resolve()
-    state_mgr = StateManager(
-        state_dir=state_dir,
-        state_file=Path(cfg.state.state_file).name,
-        bibliography_file=cfg.state.bibliography_file,
-    )
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
 
     # --- Resolve the watermark ID ---
     resolved_id: Optional[int]

@@ -19,6 +19,7 @@ from scholarposter.auth.callback import (
     wait_for_callback_headless,
 )
 from scholarposter.auth.oauth import exchange_code, fetch_member_urn
+from scholarposter.config import load_config
 from scholarposter.env_writer import read_env, write_env
 from scholarposter.models import PlatformState
 from scholarposter.state import StateManager
@@ -104,7 +105,7 @@ def linkedin(
         })
 
         # FR-61: reset auth state on successful re-auth
-        state_mgr = StateManager(state_dir=config.parent.resolve())
+        state_mgr = StateManager.from_config(load_config(config), config.parent.resolve())
         with state_mgr.lock():
             state_mgr.update_platform_state("linkedin", PlatformState(
                 auth_status="normal",

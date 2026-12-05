@@ -24,6 +24,22 @@ def parse_utc(s: Any) -> Optional[datetime]:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def read_records(path: Path) -> list[dict | str]:
+    """Read a JSON-lines file. A line that is not a JSON object stays as its raw string."""
+    records: list[dict | str] = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                rec = None
+            records.append(rec if isinstance(rec, dict) else line)
+    return records
+
+
 class StateManager:
     def __init__(
         self,
@@ -45,6 +61,21 @@ class StateManager:
         self._lock_fd: Optional[int] = None
         self._audit_rotation_max_bytes = audit_rotation_max_bytes
         self._audit_retention_days = audit_retention_days
+
+    @classmethod
+    def from_config(cls, cfg: Any, config_dir: Path) -> "StateManager":
+        """The one constructor every command uses: same paths and options for the same config."""
+        a = cfg.audit
+        return cls(
+            state_dir=config_dir,
+            state_file=cfg.state.state_file,
+            cache_file=cfg.state.cache_file,
+            lock_file=cfg.state.lock_file,
+            audit_file=a.resolved_file if a.enabled else None,
+            bibliography_file=cfg.state.bibliography_file,
+            audit_rotation_max_bytes=a.rotation_max_mb * 1024 * 1024 if a.enabled else 0,
+            audit_retention_days=a.retention_days if a.enabled else 0,
+        )
 
     # -------------------------------------------------------------------------
     # State
@@ -122,7 +153,7 @@ class StateManager:
         cache = self._load_cache()
         now = datetime.now(timezone.utc)
         pruned = {k: v for k, v in cache.items()
-                  if datetime.fromisoformat(v["expires_at"]) > now}
+                  if isinstance(v, dict) and (exp := parse_utc(v.get("expires_at"))) is not None and exp > now}
         if len(pruned) < len(cache):
             self._save_cache(pruned)
         return pruned
@@ -228,11 +259,11 @@ class StateManager:
         if not self._audit_path.exists():
             return 0
         cutoff = datetime.now(timezone.utc) - timedelta(days=self._audit_retention_days)
-        with open(self._audit_path) as f:
-            records = [json.loads(line) for line in f if line.strip()]
+        records = read_records(self._audit_path)
+        # A bad line or a record without a readable timestamp stays: a pruner never deletes what it cannot date.
         kept = [
             r for r in records
-            if datetime.fromisoformat(r.get("timestamp", "1970-01-01T00:00:00+00:00")) >= cutoff
+            if isinstance(r, str) or (ts := parse_utc(r.get("timestamp"))) is None or ts >= cutoff
         ]
         pruned = len(records) - len(kept)
         if pruned > 0:
@@ -289,14 +320,14 @@ class StateManager:
                 pass
             raise
 
-    def _atomic_write_jsonl(self, path: Path, records: list[dict]) -> None:
-        """Write records as JSON-lines atomically (temp file + os.rename, 0o600)."""
+    def _atomic_write_jsonl(self, path: Path, records: list[dict | str]) -> None:
+        """Write records as JSON-lines atomically (temp file + os.rename, 0o600). A str record is a raw line."""
         tmp_path = path.with_name(path.name + ".tmp")
         fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             with os.fdopen(fd, "w") as f:
                 for rec in records:
-                    f.write(json.dumps(rec, default=str) + "\n")
+                    f.write((rec if isinstance(rec, str) else json.dumps(rec, default=str)) + "\n")
             os.rename(str(tmp_path), str(path))
         except BaseException:
             try:
