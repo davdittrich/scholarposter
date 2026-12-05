@@ -74,6 +74,26 @@ class TestExtractPdfText:
         assert result is not None
 
 
+class TestExtractPdfTextAllPages:
+    @pytest.fixture
+    def pdf25(self) -> bytes:
+        import pymupdf
+        doc = pymupdf.open()
+        for i in range(1, 26):
+            page = doc.new_page()
+            page.insert_text((72, 72), f"Page {i} text" + (" MARKER25" if i == 25 else ""))
+        return doc.tobytes()
+
+    def test_default_reads_all_pages(self, pdf25: bytes) -> None:
+        result = extract_pdf_text(pdf25)
+        assert result is not None and "MARKER25" in result
+
+    def test_max_pages_20_stops_before_page_25(self, pdf25: bytes) -> None:
+        result = extract_pdf_text(pdf25, max_pages=20)
+        assert result is not None and "MARKER25" not in result
+        assert "Page 20 text" in result
+
+
 class TestExtractPdfMetadataRobustness:
     """Tests for non-string metadata values (PyMuPDF can return list or None)."""
 

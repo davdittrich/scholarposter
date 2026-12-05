@@ -17,7 +17,7 @@ from scholarposter.enrichment.url import unshorten_url, detect_content_type, cla
 from scholarposter.models import LinkEnrichment, LinkType, UnifiedPost
 from scholarposter.state import StateManager
 
-_MAX_HTML_BYTES = 5_000_000
+_MAX_HTML_BYTES = 50_000_000
 _PROGRESSIVE_MIN_ABSTRACT_CHARS = 20
 
 
@@ -267,7 +267,7 @@ class EnrichmentPipeline:
     def _enrich_pdf(self, link: LinkEnrichment, url: str) -> LinkEnrichment:
         """Download PDF and extract metadata + text."""
         try:
-            pdf_bytes = download_media(url, timeout=30)
+            pdf_bytes = download_media(url, timeout=30, max_bytes=500_000_000)
             if not pdf_bytes:
                 return link
         except Exception as e:
@@ -285,7 +285,7 @@ class EnrichmentPipeline:
             logger.warning(f"PDF metadata extraction failed: {e}")
 
         try:
-            text = extract_pdf_text(pdf_bytes, max_pages=20)
+            text = extract_pdf_text(pdf_bytes)
             if text:
                 updates["body_text"] = text
         except Exception as e:

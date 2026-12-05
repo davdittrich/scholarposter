@@ -272,11 +272,10 @@ class TestUrlJoinResolution:
 class TestHtmlSizeGuard:
     def test_enrich_html_truncates_oversized_response(self, config, state):
         """HTML responses exceeding _MAX_HTML_BYTES are truncated without crashing."""
-        from scholarposter.enrichment.pipeline import _MAX_HTML_BYTES
         pipeline = EnrichmentPipeline(config=config, cache=state)
 
-        # Build a mock client that yields one chunk just over the limit
-        large_chunk = "x" * (_MAX_HTML_BYTES + 1)
+        # Build a mock client that yields one chunk just over the (patched) limit
+        large_chunk = "x" * 1_001
         mock_stream = MagicMock()
         mock_stream.status_code = 200
         mock_stream.iter_text.return_value = [large_chunk]
@@ -295,11 +294,92 @@ class TestHtmlSizeGuard:
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
+            patch("scholarposter.enrichment.pipeline._MAX_HTML_BYTES", 1_000),
+            patch("scholarposter.enrichment.pipeline.logger") as mock_logger,
         ):
             post = make_post(urls=["https://example.com/paper"])
             # Must not raise, must return a link
             result = pipeline.enrich(post)
             assert len(result.links) == 1
+            # Positive control: the sink sees the truncation warning
+            assert any("truncating" in c.args[0] for c in mock_logger.warning.call_args_list)
+
+
+class TestInputCaps:
+    """Slice 4: whole documents reach the summarizer."""
+
+    _PDF_URL = "https://example.com/paper.pdf"
+
+    def _run_pdf(self, config, state):
+        pipeline = EnrichmentPipeline(config=config, cache=state)
+        with (
+            patch("scholarposter.enrichment.pipeline.unshorten_url", return_value=self._PDF_URL),
+            patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
+            patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
+            patch("scholarposter.enrichment.pipeline.download_media", return_value=b"%PDF-fake") as mock_dl,
+            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
+            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value="pdf text") as mock_text,
+        ):
+            pipeline.enrich(make_post(urls=[self._PDF_URL]))
+        return mock_dl, mock_text
+
+    def test_max_html_bytes_is_50mb(self):
+        from scholarposter.enrichment.pipeline import _MAX_HTML_BYTES
+        assert _MAX_HTML_BYTES == 50_000_000
+
+    def test_6mb_html_reaches_extract_body_text_whole(self, config, state):
+        pipeline = EnrichmentPipeline(config=config, cache=state)
+        body = "x" * 6_000_000
+        with (
+            patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
+            patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
+            patch("scholarposter.enrichment.pipeline.httpx.Client", return_value=_mock_html_client(body)),
+            patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
+            patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None) as mock_body,
+            patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
+            patch("scholarposter.enrichment.pipeline.logger") as mock_logger,
+        ):
+            pipeline.enrich(make_post(urls=["https://example.com/paper"]))
+        mock_body.assert_called_once()
+        assert len(mock_body.call_args.args[0]) == 6_000_000
+        assert not any("truncating" in c.args[0] for c in mock_logger.warning.call_args_list)
+
+    def test_enrich_pdf_passes_caps_and_no_max_pages(self, config, state):
+        mock_dl, mock_text = self._run_pdf(config, state)
+        mock_dl.assert_called_once_with(self._PDF_URL, timeout=30, max_bytes=500_000_000)
+        mock_text.assert_called_once_with(b"%PDF-fake")
+
+    def test_enrich_pdf_http_client_timeout_is_30(self, config, state):
+        """The real download_media runs; the httpx timeout stays per step (30), no total deadline."""
+        pipeline = EnrichmentPipeline(config=config, cache=state)
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=False)
+        mock_client.head.return_value.headers = {}
+        mock_client.get.return_value.content = b"%PDF-fake"
+        with (
+            patch("scholarposter.enrichment.pipeline.unshorten_url", return_value=self._PDF_URL),
+            patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
+            patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
+            patch("scholarposter.enrichment.pipeline.extract_pdf_metadata", return_value={}),
+            patch("scholarposter.enrichment.pipeline.extract_pdf_text", return_value=None),
+            patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client) as mock_cls,
+        ):
+            pipeline.enrich(make_post(urls=[self._PDF_URL]))
+        assert mock_cls.call_args.kwargs["timeout"] == 30
+
+    def test_download_media_default_cap_stays_50mb(self):
+        from scholarposter.enrichment.media import download_media
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=False)
+        mock_client.head.return_value.headers = {"content-length": "50000001"}
+        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
+            assert download_media("https://example.com/x.jpg") is None
+        mock_client.head.return_value.headers = {"content-length": "50000000"}
+        mock_client.get.return_value.content = b"ok"
+        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
+            assert download_media("https://example.com/x.jpg") == b"ok"
 
 
 class TestLinkTypeClassification:

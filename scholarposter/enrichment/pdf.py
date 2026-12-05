@@ -41,10 +41,10 @@ def extract_pdf_metadata(pdf_bytes: bytes) -> dict:
     return result
 
 
-def extract_pdf_text(pdf_bytes: bytes, max_pages: int = 20) -> Optional[str]:
+def extract_pdf_text(pdf_bytes: bytes, max_pages: Optional[int] = None) -> Optional[str]:
     """Extract text from a PDF as Markdown using pymupdf4llm.
 
-    Reads up to max_pages pages.
+    Reads up to max_pages pages; None reads all pages.
     Returns None if the bytes are invalid or extraction produces no text.
     """
     if not pdf_bytes:
@@ -54,7 +54,7 @@ def extract_pdf_text(pdf_bytes: bytes, max_pages: int = 20) -> Optional[str]:
         page_count = len(doc)
         if page_count == 0:
             return None
-        pages = list(range(min(max_pages, page_count)))
+        pages = list(range(page_count if max_pages is None else min(max_pages, page_count)))
         text = pymupdf4llm.to_markdown(doc, pages=pages)
     except Exception:
         return None
