@@ -272,7 +272,7 @@ def _delete_bluesky_post(client: Any, uri: str) -> bool:
         )
         return True
     except Exception as e:
-        logger.warning("Rollback: failed to delete %s: %s", uri, e)
+        logger.warning("Rollback: failed to delete {}: {}", uri, e)
         return False
 
 
@@ -369,8 +369,8 @@ class BlueskyAdapter(BaseAdapter):
             except Exception as e:
                 if posted_uris:
                     logger.warning(
-                        "Bluesky thread failed at chunk %d/%d (toot %s) — "
-                        "rolling back %d posted chunk(s).",
+                        "Bluesky thread failed at chunk {}/{} (toot {}) — "
+                        "rolling back {} posted chunk(s).",
                         i, len(chunks), unified_post.source_id, len(posted_uris),
                     )
                 orphaned = [uri for uri in posted_uris

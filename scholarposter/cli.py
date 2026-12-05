@@ -1149,9 +1149,9 @@ def discover(
                     unique, effective_cfg, date.today(),
                     smtp_host=smtp_host, smtp_port=smtp_port, from_addr=from_addr,
                 )
-                logger.info("Auto-digest sent to %s.", disc_email)
+                logger.info("Auto-digest sent to {}.", disc_email)
             except Exception as e:
-                logger.warning("Auto-digest failed: %s", e)
+                logger.warning("Auto-digest failed: {}", e)
         else:
             logger.warning(
                 "digest_auto is true but discovery.digest_email is not set; skipping digest."

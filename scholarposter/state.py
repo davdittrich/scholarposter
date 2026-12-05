@@ -246,7 +246,7 @@ class StateManager:
                 # Create a fresh empty audit file so callers can stat it
                 fd2 = os.open(str(self._audit_path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
                 os.close(fd2)
-                logger.info("Audit log rotated to %s.", archive.name)
+                logger.info("Audit log rotated to {}.", archive.name)
         except Exception as e:
             logger.warning(f"Audit write failed (non-blocking): {e}")
 
@@ -270,7 +270,7 @@ class StateManager:
         pruned = len(records) - len(kept)
         if pruned > 0:
             self._atomic_write_jsonl(self._audit_path, kept)
-            logger.info("Pruned %d audit record(s) older than %d days.", pruned, self._audit_retention_days)
+            logger.info("Pruned {} audit record(s) older than {} days.", pruned, self._audit_retention_days)
         return pruned
 
     # -------------------------------------------------------------------------

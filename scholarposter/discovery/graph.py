@@ -254,7 +254,7 @@ def co_cited(
                 cache_ttl_hours=config.cache_ttl_hours,
             )
             if openalex_id is None:
-                logger.warning("co_cited: could not resolve DOI %s; skipping", doi)
+                logger.warning("co_cited: could not resolve DOI {}; skipping", doi)
                 continue
             resp = client.get(
                 f"{_OPENALEX_BASE}/works",
@@ -266,7 +266,7 @@ def co_cited(
                 headers=headers,
             )
             if resp.status_code != 200:
-                logger.warning("co_cited: OpenAlex returned %s for %s", resp.status_code, doi)
+                logger.warning("co_cited: OpenAlex returned {} for {}", resp.status_code, doi)
                 continue
             for citing_work in resp.json().get("results", []):
                 for ref_url in citing_work.get("referenced_works", []):
@@ -274,7 +274,7 @@ def co_cited(
                     if ref_id:
                         co_counts[ref_id] = co_counts.get(ref_id, 0) + 1
         except Exception as e:
-            logger.warning("co_cited failed for %s: %s", doi, e)
+            logger.warning("co_cited failed for {}: {}", doi, e)
 
     if not co_counts:
         return []
@@ -299,6 +299,6 @@ def co_cited(
                 if paper and paper.doi not in bib_dois:
                     results.append(paper)
     except Exception as e:
-        logger.warning("co_cited: batch fetch failed: %s", e)
+        logger.warning("co_cited: batch fetch failed: {}", e)
 
     return _deduplicate(results)
