@@ -60,11 +60,33 @@ class TestWriteEnv:
         mode = stat.S_IMODE(os.stat(env).st_mode)
         assert mode == 0o600
 
+    def test_write_preserves_comments(self, tmp_path):
+        env = tmp_path / ".env"
+        env.write_text('# keep me\nOLD="x"\n')
+        write_env(env, {"NEW": "y"})
+        assert env.read_text().startswith("# keep me\n")
+
+    def test_quote_value_roundtrips_via_dotenv(self, tmp_path):
+        from dotenv import dotenv_values, load_dotenv
+
+        env = tmp_path / ".env"
+        env.write_text("# header\n")
+        value = 'a"b\\c#d$e'
+        write_env(env, {"K": value})
+        assert dotenv_values(env)["K"] == value
+        os.environ.pop("K", None)
+        try:
+            load_dotenv(env, override=True)
+            assert os.environ["K"] == value
+        finally:
+            os.environ.pop("K", None)
+        assert env.read_text().startswith("# header\n")
+
     def test_atomic_crash_leaves_original_intact(self, tmp_path):
         env = tmp_path / ".env"
         env.write_text('ORIGINAL="safe"\n')
         os.chmod(env, 0o600)
-        with patch("scholarposter.env_writer.os.rename", side_effect=OSError("crash")):
+        with patch("dotenv.main.os.replace", side_effect=OSError("crash")):
             with pytest.raises(OSError):
                 write_env(env, {"NEW": "val"})
         assert read_env(env) == {"ORIGINAL": "safe"}
