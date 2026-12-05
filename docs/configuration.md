@@ -88,7 +88,7 @@ Backends are tried in list order; the first non-empty result wins. An old
 | Key | Default | Description |
 |-----|---------|-------------|
 | `model` | `""` | Model name passed to `agy` (empty = CLI default); e.g. `"gemini-4-hydrogen-low"` (list ids with `agy models`) |
-| `timeout_seconds` | `90` | Timeout for the whole `agy` subprocess (measured cloud calls: 24 to 49 s) |
+| `timeout_seconds` | `90` | Timeout per `agy` call; cloud calls take 25 to 50 s |
 
 ### `[enrichment.summarization.lemonade]`
 

@@ -498,7 +498,8 @@ class TestShippedExampleCoversPlatformFields:
 
     def test_bluesky_section_lists_every_platform_field(self):
         from scholarposter.config import PlatformConfig
+        root = Path(__file__).resolve().parent.parent
         for path in ("scholarposter/data/config.example.toml", "config.toml.example"):
-            bluesky = tomllib.loads(Path(path).read_text())["platforms"]["bluesky"]
+            bluesky = tomllib.loads((root / path).read_text())["platforms"]["bluesky"]
             missing = set(PlatformConfig.model_fields) - set(bluesky) - {"hashtag_rules"}
             assert not missing, f"{path}: [platforms.bluesky] lacks {sorted(missing)}"

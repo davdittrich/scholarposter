@@ -1,12 +1,14 @@
 """Tests for enrichment/html.py - OG tag extraction and body text extraction."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from scholarposter.enrichment.html import extract_og_tags, extract_body_text
 
 
-FIXTURE_DIR = "tests/fixtures"
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
 @pytest.fixture

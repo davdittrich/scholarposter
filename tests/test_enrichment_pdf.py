@@ -10,7 +10,7 @@ from scholarposter.enrichment.pdf import extract_pdf_metadata, extract_pdf_text
 
 @pytest.fixture
 def pdf_bytes() -> bytes:
-    return Path("tests/fixtures/sample_pdf.pdf").read_bytes()
+    return (Path(__file__).resolve().parent / "fixtures" / "sample_pdf.pdf").read_bytes()
 
 
 @pytest.fixture

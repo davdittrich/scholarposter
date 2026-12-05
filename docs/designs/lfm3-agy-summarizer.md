@@ -20,7 +20,7 @@ The default chain becomes `["lemonade", "ollama", "agy", "extractive"]`. The LFM
 
 **Privacy.** When both local backends fail, the default chain sends the whole page or paper text (since the chunked summary, no longer cut at 50,000 bytes) to cloud `agy`. A default-config user moves from no cloud use to possible cloud use. The summarizer logs a WARNING before each `agy` call (once per link), and the docs and release notes say this. A user who wants to stay local removes `"agy"` from the list. Local inference sends no text to a cloud service when `host` is local. Page and PDF fetches and the model download still use the network.
 
-**Deferred.** Whole-paper input, the length retry and the per-run failure skip are a separate design: `docs/designs/whole-paper-summarizer-input.md`. Until it ships, the input cap stays 50,000 bytes, PDFs stop at 20 pages, a result over `max_chars` is hard-cut, and each link retries a failed backend.
+**Shipped later.** Whole-paper input, the word-boundary length cut and the per-run failure skip came with `docs/designs/whole-paper-summarizer-input.md`. The HTML cap is 50,000,000 bytes, the PDF download cap is 500,000,000 bytes, all PDF pages are read, a result over `max_chars` is cut at a word boundary, and a down backend is skipped for the rest of the run.
 
 ## The Problem
 
@@ -73,7 +73,7 @@ Nothing pulls the models automatically. Lemonade on port 13305 (or `host` set) w
 
 *   **Given**: The shipped config, Lemonade down, Ollama running with LFM3 pulled.
 *   **When**: A link is summarized.
-*   **Then**: Lemonade fails with a WARNING that names the exception class. Ollama answers and `llm_backend_used` is `ollama`. Each later link repeats the failed Lemonade call. A refused connection fails at once. A hung server costs its 60 s timeout per link.
+*   **Then**: Lemonade fails with a WARNING that names the exception class. Ollama answers and `llm_backend_used` is `ollama`. After a refused connection or a single-call timeout, the run skips Lemonade for its later links. A timeout in a multi-chunk text skips only that link, so a hung server can cost its 60 s timeout on each such link.
 
 ### CUJ 3: Local-only user
 
@@ -97,7 +97,7 @@ Nothing pulls the models automatically. Lemonade on port 13305 (or `host` set) w
 pipeline.py Stage 5 -> summarize(text, backends, ...)   (splits text into chunks that fit the backend; no global cut)
     "lemonade"   POST {host}/v1/chat/completions  {model, messages, ctx_size}
     "ollama"     POST {host}/api/generate         {model, prompt, options.num_ctx, think:false if think_off}
-    "agy"        agy --add-dir TMP --sandbox --mode plan --print PROMPT   (cwd=TMP, text in the prompt)
+    "agy"        agy --add-dir TMP --sandbox --mode plan [--model M] --print "" --input-format stream-json --output-format stream-json   (cwd=TMP, prompt and text on stdin)
     "extractive" sumy KL+LSA, always available
   -> (text, backend_name, AgyUsage | None)  ->  link.summary, link.llm_backend_used
 ```
@@ -141,17 +141,17 @@ One helper owns the rule: `_exit_on_config_error(exc) -> NoReturn` in `cli.py` p
 
 *   `summarize_via_gemini` becomes `summarize_via_agy`, `GeminiUsage` becomes `AgyUsage`, `ACP_AVAILABLE` and its `__all__` entry are deleted, and the docstring (stale "Public API is unchanged") is rewritten.
 *   The subprocess runs with `cwd` set to its temporary directory. `--add-dir` only adds a directory and does not restrict access, and the old call inherited the project directory. The command also gets `--sandbox` (terminal restrictions) and `--mode plan` (`agy` 1.5.22 offers both). The live check confirms a summary still returns with them. If the sandbox breaks the call, `agy` leaves the default chain before release. The docs state the flags and what they limit.
-*   Otherwise unchanged: text in the prompt, command `agy --add-dir TMP --sandbox --mode plan --print PROMPT [--model M]`, a non-zero exit, empty output, a timeout or a missing binary returns `(None, None)`.
+*   The prompt and the text go to stdin as one stream-json line. Command: `agy --add-dir TMP --sandbox --mode plan [--model M] --print "" --input-format stream-json --output-format stream-json`. A non-zero exit or an empty reply returns `(None, None, reason)`; a timeout or a missing binary raises `BackendDown`.
 
 ## Risks & Mitigations
 
 | Risk | Effect | Mitigation | Left open |
 |---|---|---|---|
 | A local failure, a missing model or a wrong port reaches cloud `agy` | Text leaves the machine for a default-config user | The `agy` WARNING, each failed backend's WARNING, Prerequisites, docs, release notes, and removing `"agy"` | A user who reads neither log nor docs still sends text. No startup check |
-| `agy` reads untrusted page text with tools. The text is page or PDF text from links in the author's own toots, and the pipeline fetches no authenticated pages | A prompt injection could read or write files, or leak a local secret into a summary that is posted publicly | `cwd` in an empty temporary directory, plus `--sandbox --mode plan`. The live check proves the call still works with them | Page text shows in the process list through the argument (unchanged) |
+| `agy` reads untrusted page text with tools. The text is page or PDF text from links in the author's own toots, and the pipeline fetches no authenticated pages | A prompt injection could read or write files, or leak a local secret into a summary that is posted publicly | `cwd` in an empty temporary directory, plus `--sandbox --mode plan`. The live check proves the call still works with them | None: the text goes to stdin, so it is not in the process list |
 | Lemonade already runs with a smaller context | `ctx_size` may be ignored. A 13,000-token input may overflow. Upgraders may still hold the old 8192 | Docs tell upgraders to run `lemonade unload`. The live check (Verification Plan, step 1) unloads first. An overflow fails the call and the chain moves on | Accepted by the author. Lemonade at 32768 is first measured in the live check, and `max_tokens` is not set |
 | Old config makes cron fail at load | Posting stops until the file is edited, with no notification | The error names the replacement. Release notes say so | Accepted by the author |
-| All three backends hit their timeouts | About 120 s plus extractive per link. `model = ""` adds up to 180 s | Timeouts unchanged. A refused connection fails at once | No per-run cap until the deferred design |
+| All three backends hit their timeouts | About 120 s plus extractive per link. `model = ""` adds up to 180 s | Timeouts apply per call. A refused connection or a single-call timeout skips the backend for the rest of the run | A timeout in a multi-chunk text skips only that link, so no per-run cap on that case |
 | `think: false` rejected by a non-reasoning model | The Ollama call fails with `HTTPError`, and the chain moves on | `think_off = false` | Not tested on another model |
 
 ## Alternatives Considered
