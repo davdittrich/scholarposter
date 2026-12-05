@@ -168,7 +168,12 @@ to_addr = "you@example.com"
 ```
 
 SMTP credentials via environment variables: `SMTP_USER` and `SMTP_PASSWORD`.
-Port 465 uses implicit TLS (SMTP_SSL). Other ports use capability-based STARTTLS.
+TLS is required, with certificate and host name verification, and there is no opt-out.
+Port 465 uses implicit TLS (SMTP_SSL). Every other port must offer STARTTLS; if the
+server does not, scholarposter raises before login and sends nothing. The discovery
+digest (`--email-digest`, `digest_auto`) uses the same rule and the same first
+`type = "email"` backend, so a plain `localhost:25` relay no longer works.
+ntfy and Signal notifiers log a warning on any HTTP 4xx/5xx response.
 
 ---
 

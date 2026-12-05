@@ -1116,6 +1116,16 @@ def discover(
     typer.echo(format_table(unique, wide=wide))
     typer.echo()
 
+    # Find SMTP backend from notifications config if available
+    smtp_host, smtp_port, from_addr = "localhost", 25, "scholarposter@localhost"
+    if cfg:
+        for backend in cfg.notifications.backends:
+            if backend.type == "email" and backend.smtp_host:
+                smtp_host = backend.smtp_host
+                smtp_port = backend.smtp_port
+                from_addr = backend.from_addr or from_addr
+                break
+
     # --email-digest
     if email_digest:
         disc_email = effective_cfg.digest_email
@@ -1125,15 +1135,6 @@ def discover(
                 err=True,
             )
             raise typer.Exit(code=1)
-        # Find SMTP backend from notifications config if available
-        smtp_host, smtp_port, from_addr = "localhost", 25, "scholarposter@localhost"
-        if cfg:
-            for backend in cfg.notifications.backends:
-                if backend.type == "email" and backend.smtp_host:
-                    smtp_host = backend.smtp_host
-                    smtp_port = backend.smtp_port
-                    from_addr = backend.from_addr or from_addr
-                    break
         try:
             send_digest(
                 unique, effective_cfg, date.today(),
@@ -1147,14 +1148,6 @@ def discover(
     if effective_cfg.digest_auto and not email_digest:
         disc_email = effective_cfg.digest_email
         if disc_email:
-            smtp_host, smtp_port, from_addr = "localhost", 25, "scholarposter@localhost"
-            if cfg:
-                for backend in cfg.notifications.backends:
-                    if backend.type == "email" and backend.smtp_host:
-                        smtp_host = backend.smtp_host
-                        smtp_port = backend.smtp_port
-                        from_addr = backend.from_addr or from_addr
-                        break
             try:
                 send_digest(
                     unique, effective_cfg, date.today(),
