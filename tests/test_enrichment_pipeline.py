@@ -903,3 +903,54 @@ class TestBoundedFetch:
         ):
             pipeline.enrich(make_post(urls=["https://example.com/pic"]))
         mock_body.assert_not_called()
+
+
+_CTX_DATA = {"title": "Ctx Paper", "abstract": "Abstract.", "authors": []}
+
+
+def _plain_page_patches():
+    """Patches that make a plain https://example.com link fetch nothing over the network."""
+    return (
+        patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
+        patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
+        patch("scholarposter.enrichment.media.httpx.Client", return_value=_mock_html_client("<html></html>")),
+        patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
+        patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None),
+    )
+
+
+class TestContextDoi:
+    def test_context_doi_single_link(self, config, state):
+        """The DOI in the post text tags a lone link, never several links."""
+        pipeline = EnrichmentPipeline(config=config, cache=state)
+        text = "New paper 10.1000/ctx is out"
+        p = _plain_page_patches()
+        with p[0], p[1], p[2], p[3], p[4], patch(
+            "scholarposter.enrichment.pipeline.lookup_doi", return_value=_CTX_DATA
+        ):
+            many = pipeline.enrich(make_post(
+                urls=[f"https://example.com/{i}" for i in range(3)], text=text))
+            one = pipeline.enrich(make_post(urls=["https://example.com/0"], text=text))
+        assert [link.doi for link in many.links] == [None, None, None]
+        assert one.links[0].doi == "10.1000/ctx"
+
+    def test_failed_lookup_cached(self, config, state):
+        """A 404 (lookup_doi returns None) is cached; a transient error is not."""
+        pipeline = EnrichmentPipeline(config=config, cache=state)
+        post = make_post(urls=["https://doi.org/10.1000/gone"])
+        p = _plain_page_patches()
+        with p[0], p[1], p[2], p[3], p[4], patch(
+            "scholarposter.enrichment.pipeline.lookup_doi", return_value=None
+        ) as lookup:
+            pipeline.enrich(post)
+            pipeline.enrich(post)
+        assert lookup.call_count == 1
+        assert state.cache_get("doi:10.1000/gone") == {"missing": True}
+
+        post = make_post(urls=["https://doi.org/10.1000/flaky"])
+        with p[0], p[1], p[2], p[3], p[4], patch(
+            "scholarposter.enrichment.pipeline.lookup_doi", side_effect=httpx.ConnectError("down")
+        ) as lookup:
+            pipeline.enrich(post)
+            pipeline.enrich(post)
+        assert lookup.call_count == 2

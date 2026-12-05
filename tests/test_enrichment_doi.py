@@ -188,11 +188,11 @@ class TestLookupDoi:
         assert result is None
 
     @respx.mock
-    def test_returns_none_on_exception(self) -> None:
+    def test_raises_on_network_error(self) -> None:
         doi = "10.1000/test"
         respx.get(_crossref_url(doi)).mock(side_effect=httpx.ConnectError("Network error"))
-        result = lookup_doi(doi, etiquette_email="test@example.com", timeout=5)
-        assert result is None
+        with pytest.raises(httpx.ConnectError):
+            lookup_doi(doi, etiquette_email="test@example.com", timeout=5)
 
     @respx.mock
     def test_handles_missing_abstract(self) -> None:
@@ -216,8 +216,8 @@ class TestLookupDoi:
     def test_timeout_enforced(self) -> None:
         doi = "10.1000/timeout-test"
         respx.get(_crossref_url(doi)).mock(side_effect=httpx.TimeoutException("timed out"))
-        result = lookup_doi(doi, etiquette_email="test@example.com", timeout=1)
-        assert result is None
+        with pytest.raises(httpx.TimeoutException):
+            lookup_doi(doi, etiquette_email="test@example.com", timeout=1)
 
     @respx.mock
     def test_lookup_doi_returns_year(self) -> None:
@@ -278,3 +278,21 @@ class TestLookupDoi:
         result = lookup_doi(doi, etiquette_email="test@example.com", timeout=5)
         assert result is not None
         assert result["year"] == 2021
+
+
+class TestLookupDoiErrors:
+    @respx.mock
+    def test_transient_error_raises(self) -> None:
+        respx.get(_crossref_url("10.1000/t")).mock(side_effect=httpx.ConnectError("down"))
+        with pytest.raises(httpx.ConnectError):
+            lookup_doi("10.1000/t", timeout=1)
+
+    @respx.mock
+    def test_server_error_raises(self) -> None:
+        respx.get(_crossref_url("10.1000/t")).mock(return_value=httpx.Response(503))
+        with pytest.raises(httpx.HTTPStatusError):
+            lookup_doi("10.1000/t", timeout=1)
+
+
+def test_detect_dois_case_insensitive() -> None:
+    assert detect_dois(["https://doi.org/10.1000/ABC"], "see 10.1000/abc") == ["10.1000/abc"]

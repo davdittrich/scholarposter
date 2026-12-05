@@ -57,7 +57,7 @@ max_image_size_kb = 950  # not applied: the LinkedIn adapter uploads the origina
 [enrichment.crossref]
 enabled = true
 etiquette_email = ""
-cache_ttl_days = 7
+cache_ttl_days = 7  # days a found DOI stays cached; a 404 is cached for 7 days, a transient error is not cached
 timeout_seconds = 5
 
 [enrichment.url_unshorten]

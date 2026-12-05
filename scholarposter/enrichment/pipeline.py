@@ -22,6 +22,7 @@ _HTML_TYPES = ("text/html", "application/xhtml+xml")
 _PDF_TYPES = ("application/pdf", "application/octet-stream")
 _IMAGE_TYPES = ("image/",)
 _PROGRESSIVE_MIN_ABSTRACT_CHARS = 20
+_MISSING_TTL_DAYS = 7  # how long a Crossref 404 stays cached
 
 
 class EnrichmentPipeline:
@@ -33,8 +34,10 @@ class EnrichmentPipeline:
     def enrich(self, post: UnifiedPost) -> UnifiedPost:
         """Run the enrichment pipeline on each URL in the post."""
         links: list[LinkEnrichment] = []
+        # A DOI in the post text names one paper: it can tag a lone link, not several.
+        context = post.text if len(post.urls) == 1 else ""
         for url in post.urls:
-            link = self._enrich_url(url, post.text)
+            link = self._enrich_url(url, context)
             if link:
                 links.append(link)
         post = post.model_copy(update={"links": links})
@@ -159,27 +162,7 @@ class EnrichmentPipeline:
 
         link = link.model_copy(update={"doi": doi})
 
-        # Early Crossref lookup (same logic as Stage 4)
-        cache_key = f"doi:{doi}"
-        cached = self._cache.cache_get(cache_key)
-        if cached:
-            data = cached
-        else:
-            try:
-                data = lookup_doi(
-                    doi,
-                    etiquette_email=self._cfg.crossref.etiquette_email,
-                    timeout=self._cfg.crossref.timeout_seconds,
-                )
-            except Exception as e:
-                logger.warning(f"Stage 2.5 DOI lookup failed for {doi}: {e}")
-                return link, path, False
-
-            if data:
-                self._cache.cache_set(
-                    cache_key, data, ttl_days=self._cfg.crossref.cache_ttl_days
-                )
-
+        data = self._crossref(doi)
         if not data:
             return link, path, False
 
@@ -210,6 +193,31 @@ class EnrichmentPipeline:
             return link, path, True
 
         return link, path, False
+
+    def _crossref(self, doi: str) -> Optional[dict]:
+        """Crossref metadata for a DOI through the cache; None means no data.
+
+        A 404 is cached as {"missing": True} for _MISSING_TTL_DAYS; a transient
+        error is logged and not cached, so the next run retries.
+        """
+        key = f"doi:{doi}"
+        cached = self._cache.cache_get(key)
+        if cached is not None:
+            return None if cached.get("missing") else cached
+        try:
+            data = lookup_doi(
+                doi,
+                etiquette_email=self._cfg.crossref.etiquette_email,
+                timeout=self._cfg.crossref.timeout_seconds,
+            )
+        except Exception as e:
+            logger.warning(f"DOI lookup failed for {doi}: {e}")
+            return None
+        if data:
+            self._cache.cache_set(key, data, ttl_days=self._cfg.crossref.cache_ttl_days)
+        else:
+            self._cache.cache_set(key, {"missing": True}, ttl_days=_MISSING_TTL_DAYS)
+        return data
 
     def _detect_doi_from_url(self, url: str) -> Optional[str]:
         """Detect DOI from a URL. Returns None on failure."""
@@ -300,26 +308,7 @@ class EnrichmentPipeline:
             if not dois:
                 return link
             doi = dois[0]
-        cache_key = f"doi:{doi}"
-
-        # Check cache first
-        cached = self._cache.cache_get(cache_key)
-        if cached:
-            data = cached
-        else:
-            try:
-                data = lookup_doi(
-                    doi,
-                    etiquette_email=self._cfg.crossref.etiquette_email,
-                    timeout=self._cfg.crossref.timeout_seconds,
-                )
-            except Exception as e:
-                logger.warning(f"DOI lookup failed for {doi}: {e}")
-                return link
-
-            if data:
-                self._cache.cache_set(cache_key, data, ttl_days=self._cfg.crossref.cache_ttl_days)
-
+        data = self._crossref(doi)
         if not data:
             return link
 
