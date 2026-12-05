@@ -10,9 +10,10 @@ from typing import Any, Optional
 import grapheme as _grapheme_mod
 
 from atproto import models
+from atproto_client.exceptions import RateLimitExceededError
 from loguru import logger
 
-from scholarposter.adapters.base import BaseAdapter
+from scholarposter.adapters.base import BaseAdapter, is_transient
 from scholarposter.config import HashtagRule, MediaConfig
 from scholarposter.enrichment.media import download_media, resize_image
 from scholarposter.filters import apply_hashtag_rules
@@ -259,6 +260,18 @@ def _build_facets(text: str, client: Any) -> list[models.AppBskyRichtextFacet.Ma
     return facets
 
 
+def _link_facet(chunk_bytes: bytes, symbol: str, uri: str) -> models.AppBskyRichtextFacet.Main:
+    """Facet linking the last `symbol` in `chunk_bytes` to `uri`."""
+    symbol_bytes = symbol.encode("utf-8")
+    byte_start = chunk_bytes.rfind(symbol_bytes)
+    return models.AppBskyRichtextFacet.Main(
+        index=models.AppBskyRichtextFacet.ByteSlice(
+            byte_start=byte_start, byte_end=byte_start + len(symbol_bytes),
+        ),
+        features=[models.AppBskyRichtextFacet.Link(uri=uri)],
+    )
+
+
 def _delete_bluesky_post(client: Any, uri: str) -> bool:
     """Delete a Bluesky post by its AT URI. Returns True on success, False on failure."""
     try:
@@ -315,25 +328,9 @@ class BlueskyAdapter(BaseAdapter):
                 if i == len(chunks) - 1:
                     chunk_bytes = chunk.encode("utf-8")
                     if source_appended:
-                        symbol_bytes = _SOURCE_SYMBOL.encode("utf-8")
-                        byte_start = chunk_bytes.rfind(symbol_bytes)
-                        byte_end = byte_start + len(symbol_bytes)
-                        facets.append(models.AppBskyRichtextFacet.Main(
-                            index=models.AppBskyRichtextFacet.ByteSlice(
-                                byte_start=byte_start, byte_end=byte_end,
-                            ),
-                            features=[models.AppBskyRichtextFacet.Link(uri=unified_post.source_url)],
-                        ))
+                        facets.append(_link_facet(chunk_bytes, _SOURCE_SYMBOL, unified_post.source_url))
                     if brand_appended:
-                        symbol_bytes = _BRAND_SYMBOL.encode("utf-8")
-                        byte_start = chunk_bytes.rfind(symbol_bytes)
-                        byte_end = byte_start + len(symbol_bytes)
-                        facets.append(models.AppBskyRichtextFacet.Main(
-                            index=models.AppBskyRichtextFacet.ByteSlice(
-                                byte_start=byte_start, byte_end=byte_end,
-                            ),
-                            features=[models.AppBskyRichtextFacet.Link(uri=_BRAND_URL)],
-                        ))
+                        facets.append(_link_facet(chunk_bytes, _BRAND_SYMBOL, _BRAND_URL))
 
                 if i == 0 and unified_post.media:
                     embed = self._build_image_embed(unified_post)
@@ -383,6 +380,8 @@ class BlueskyAdapter(BaseAdapter):
                     status=PostStatus.FAILED,
                     error=error_msg,
                     chunk_count=len(chunks),
+                    # Only a failure before the first chunk exists proves nothing was posted; a 5xx or read timeout may follow a created record.
+                    retryable=not posted_uris and (is_transient(e) or isinstance(e, RateLimitExceededError)),
                 )
 
             posted_uris.append(response.uri)

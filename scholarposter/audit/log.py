@@ -16,7 +16,7 @@ def build_audit_record(
 ) -> dict:
     """Build a FR-90 audit record from post and result data.
 
-    Always returns a dict with exactly the 17 required fields.  Engagement
+    Always returns a dict with exactly the 22 fields documented in docs/commands.md.  Engagement
     fields (bluesky_likes, bluesky_reposts, engagement_synced_at) are null at
     write time — populated later by `scholarposter sync-engagement` (WU-4).
     """

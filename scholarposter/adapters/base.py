@@ -3,7 +3,17 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+import httpx
+
 from scholarposter.models import PostResult, UnifiedPost
+
+
+def is_transient(exc: BaseException) -> bool:
+    """True when `exc` (or its cause) is a failed connect: nothing reached the server, so a retry cannot double-post.
+
+    A client library may wrap the httpx error (atproto raises NetworkError from ConnectError), so test the cause too.
+    """
+    return any(isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) for e in (exc, exc.__cause__))
 
 
 class BaseAdapter(ABC):

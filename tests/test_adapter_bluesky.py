@@ -946,6 +946,19 @@ class TestBrandLink:
         ]
         assert extracted == symbol_bytes
 
+    def test_source_facet_byte_range_and_uri(self, adapter, mock_client):
+        """The source facet links the 🦣 bytes to the toot URL."""
+        post = make_post("Short post")
+        adapter.post(post)
+        record = mock_client.com.atproto.repo.create_record.call_args.args[0].record
+        facets = [
+            f for f in record.facets
+            if any(getattr(feat, "uri", None) == post.source_url for feat in f.features)
+        ]
+        assert len(facets) == 1
+        index = facets[0].index
+        assert record.text.encode("utf-8")[index.byte_start:index.byte_end] == _SOURCE_SYMBOL.encode("utf-8")
+
     def test_brand_facet_uri_is_github(self, adapter, mock_client):
         adapter.post(make_post("Short post"))
         record = mock_client.com.atproto.repo.create_record.call_args.args[0].record
