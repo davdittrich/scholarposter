@@ -1168,7 +1168,7 @@ class TestSummarizeLong:
 
     def _run(self, text: str, call):
         from scholarposter.enrichment.summarizer import _summarize_long
-        return _summarize_long(text, call, 90, "Summarize:")
+        return _summarize_long(text, "lemonade", call, 90, "Summarize:")
 
     def test_a_fitting_text_makes_one_call_with_the_user_prompt(self) -> None:
         calls: list = []
@@ -1219,7 +1219,13 @@ class TestSummarizeLong:
             if n == 2:
                 raise BackendDown("ReadTimeout", timeout=True)
             return "s"
-        assert self._run(THREE_PARAS, _fake_call([], reply)) is None
+        from loguru import logger
+        messages, lid = _warnings()
+        try:
+            assert self._run(THREE_PARAS, _fake_call([], reply)) is None
+        finally:
+            logger.remove(lid)
+        assert messages == ["Summarizer: lemonade failed: ReadTimeout"]
 
     def test_timeout_on_a_single_chunk_text_propagates(self) -> None:
         from scholarposter.enrichment.summarizer import BackendDown
@@ -1273,37 +1279,55 @@ class TestChunkedSummarize:
 
     def test_timeout_in_a_multi_chunk_run_fails_the_link_only(self) -> None:
         from scholarposter.enrichment.summarizer import BackendDown
+        from loguru import logger
         cfg = self._cfg(["lemonade", "extractive"])
         down: set[str] = set()
-        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
-                   side_effect=["s", BackendDown("ReadTimeout", timeout=True)]), \
-             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
-            out = summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
-                            prompt="Summarize:", config=cfg, down=down)
+        messages, lid = _warnings()
+        try:
+            with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                       side_effect=["s", BackendDown("ReadTimeout", timeout=True)]), \
+                 patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+                out = summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
+                                prompt="Summarize:", config=cfg, down=down)
+        finally:
+            logger.remove(lid)
         assert out[:2] == ("ext", "extractive")
         assert down == set()
+        assert messages == ["Summarizer: lemonade failed: ReadTimeout"]
 
     def test_timeout_in_a_single_call_marks_the_backend_down(self) -> None:
         from scholarposter.enrichment.summarizer import BackendDown
+        from loguru import logger
         cfg = self._cfg(["lemonade", "extractive"])
         down: set[str] = set()
-        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
-                   side_effect=BackendDown("ReadTimeout", timeout=True)), \
-             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
-            summarize("z" * 50, backends=cfg.backends, max_chars=500,
-                      prompt="Summarize:", config=cfg, down=down)
+        messages, lid = _warnings()
+        try:
+            with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                       side_effect=BackendDown("ReadTimeout", timeout=True)), \
+                 patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+                summarize("z" * 50, backends=cfg.backends, max_chars=500,
+                          prompt="Summarize:", config=cfg, down=down)
+        finally:
+            logger.remove(lid)
         assert down == {"lemonade"}
+        assert messages == ["Summarizer: lemonade failed: ReadTimeout"]
 
     def test_a_non_timeout_failure_in_a_multi_chunk_run_marks_the_backend_down(self) -> None:
         from scholarposter.enrichment.summarizer import BackendDown
+        from loguru import logger
         cfg = self._cfg(["lemonade", "extractive"])
         down: set[str] = set()
-        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
-                   side_effect=["s", BackendDown("ConnectError", timeout=False)]), \
-             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
-            summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
-                      prompt="Summarize:", config=cfg, down=down)
+        messages, lid = _warnings()
+        try:
+            with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                       side_effect=["s", BackendDown("ConnectError", timeout=False)]), \
+                 patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+                summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
+                          prompt="Summarize:", config=cfg, down=down)
+        finally:
+            logger.remove(lid)
         assert down == {"lemonade"}
+        assert messages == ["Summarizer: lemonade failed: ConnectError"]
 
     def test_agy_budget_is_the_chunk_constant_and_usage_sums(self) -> None:
         import scholarposter.enrichment.summarizer as mod

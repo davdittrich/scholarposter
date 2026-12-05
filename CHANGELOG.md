@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- A timeout in a multi-chunk summarizer run now logs one WARNING (`Summarizer: <backend> failed: ReadTimeout`) before the next backend runs. It logged nothing before.
+
 ## 0.2.0 - 2026-12-05
 
 First tagged release.

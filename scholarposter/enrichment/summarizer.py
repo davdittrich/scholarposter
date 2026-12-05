@@ -133,6 +133,7 @@ def _map(chunks: list[str], call: Callable[[str, str], Optional[str]], prompt: s
 
 def _summarize_long(
     text: str,
+    backend: str,
     call: Callable[[str, str], Optional[str]],
     max_bytes: int,
     prompt: str,
@@ -143,7 +144,8 @@ def _summarize_long(
     with _CHUNK_PROMPT, the summaries are joined and reduced in rounds until the join fits,
     and one last call with prompt gives the result. Returns None if any call returns None
     or a reduce round does not shrink. BackendDown with timeout=True returns None when the
-    text has more than one chunk; every other BackendDown propagates.
+    text has more than one chunk, after one WARNING for backend through _fail; every other
+    BackendDown propagates.
     """
     chunks = _split(text, max_bytes) if _blen(text) > max_bytes else [text]
     if len(chunks) == 1:
@@ -159,6 +161,7 @@ def _summarize_long(
         return None if joined is None else call(joined, prompt)
     except BackendDown as exc:
         if exc.timeout:
+            _fail(backend, exc.reason)
             return None
         raise
 
@@ -533,7 +536,7 @@ def summarize(
                     assert_never(b)
                 if max_bytes <= 0:
                     raise BackendDown("context size too small for the prompt")
-                result = _summarize_long(text, call, max_bytes, prompt)
+                result = _summarize_long(text, b, call, max_bytes, prompt)
                 usage = _sum_usage(usages)
         except BackendDown as exc:
             _fail(b, exc.reason)

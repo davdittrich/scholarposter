@@ -331,7 +331,9 @@ only.
 Lemonade and Ollama behave the same way. A connection error or a timeout marks the
 backend as down for the rest of the run. An empty reply, an HTTP error status or
 "no model available" does not. `extractive` is never skipped. A slow single call
-can therefore mark a healthy backend as down until the run ends.
+can therefore mark a healthy backend as down until the run ends. A timeout on a
+text that needs several calls (map-reduce) is the exception: it logs one WARNING
+and fails that link only, without marking the backend as down.
 
 ---
 
