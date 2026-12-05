@@ -16,7 +16,7 @@ class SignalNotifier(BaseNotifier):
     def notify(self, platform: str, toot_id: str, error: str) -> None:
         message = self.format_message(platform, toot_id, error)
         try:
-            httpx.post(
+            resp = httpx.post(
                 f"{self._api_url}/v2/send",
                 json={
                     "message": message,
@@ -25,5 +25,6 @@ class SignalNotifier(BaseNotifier):
                 },
                 timeout=10,
             )
+            resp.raise_for_status()
         except Exception as e:
             logger.warning(f"Signal notification failed: {e}")

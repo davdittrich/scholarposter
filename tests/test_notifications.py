@@ -1,6 +1,11 @@
 """Tests for scholarposter.notifications"""
+import smtplib
+import ssl
+from email.message import EmailMessage
+
 import pytest
 import respx
+from loguru import logger
 import httpx
 from unittest.mock import patch, MagicMock
 from scholarposter.notifications.ntfy import NtfyNotifier
@@ -100,7 +105,7 @@ class TestEmailNotifier:
     def test_sends_message(self):
         with patch("scholarposter.notifications.email.smtplib.SMTP") as mock_smtp_cls:
             mock_server = MagicMock()
-            mock_server.has_extn.return_value = False
+            mock_server.has_extn.return_value = True
             mock_smtp_cls.return_value.__enter__ = MagicMock(return_value=mock_server)
             mock_smtp_cls.return_value.__exit__ = MagicMock(return_value=False)
             notifier = EmailNotifier(
@@ -132,7 +137,9 @@ class TestEmailNotifier:
                 from_addr="a@b.com", to_addr="c@d.com",
             )
             notifier.notify("bluesky", "123", "error")
-            mock_ssl_cls.assert_called_once_with("smtp.test", 465, timeout=10)
+            mock_ssl_cls.assert_called_once()
+            assert mock_ssl_cls.call_args.args == ("smtp.test", 465)
+            assert mock_ssl_cls.call_args.kwargs["context"].verify_mode == ssl.CERT_REQUIRED
             mock_smtp_cls.assert_not_called()
             mock_server.send_message.assert_called_once()
 
@@ -152,21 +159,49 @@ class TestEmailNotifier:
             mock_server.starttls.assert_called_once()
             mock_server.send_message.assert_called_once()
 
-    def test_port_25_skips_starttls_when_not_advertised(self):
-        """Port 25 without STARTTLS advertised: use SMTP, skip starttls()."""
+    def test_smtp_login_refused_without_tls(self, monkeypatch):
+        """No STARTTLS advertised: raise before login; no clear-text credentials."""
+        monkeypatch.setenv("SMTP_USER", "u")
+        monkeypatch.setenv("SMTP_PASSWORD", "p")
+        messages = []
+        sink = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            with patch("scholarposter.notifications.email.smtplib.SMTP") as mock_smtp_cls:
+                mock_server = MagicMock()
+                mock_server.has_extn.return_value = False
+                mock_smtp_cls.return_value.__enter__ = MagicMock(return_value=mock_server)
+                mock_smtp_cls.return_value.__exit__ = MagicMock(return_value=False)
+                EmailNotifier(
+                    smtp_host="smtp.test", smtp_port=25,
+                    from_addr="a@b.com", to_addr="c@d.com",
+                ).notify("bluesky", "123", "error")
+        finally:
+            logger.remove(sink)
+        mock_server.login.assert_not_called()
+        mock_server.send_message.assert_not_called()
+        assert any("Email notification failed" in m for m in messages)
+
+    def test_send_mail_raises_without_starttls(self):
+        from scholarposter.notifications.email import send_mail
         with patch("scholarposter.notifications.email.smtplib.SMTP") as mock_smtp_cls:
             mock_server = MagicMock()
             mock_server.has_extn.return_value = False
             mock_smtp_cls.return_value.__enter__ = MagicMock(return_value=mock_server)
             mock_smtp_cls.return_value.__exit__ = MagicMock(return_value=False)
-            notifier = EmailNotifier(
-                smtp_host="smtp.test", smtp_port=25,
-                from_addr="a@b.com", to_addr="c@d.com",
-            )
-            notifier.notify("bluesky", "123", "error")
-            mock_server.has_extn.assert_called_with("starttls")
-            mock_server.starttls.assert_not_called()
-            mock_server.send_message.assert_called_once()
+            with pytest.raises(smtplib.SMTPNotSupportedError):
+                send_mail(EmailMessage(), "smtp.test", 25)
+
+    def test_starttls_uses_verifying_context(self):
+        from scholarposter.notifications.email import send_mail
+        with patch("scholarposter.notifications.email.smtplib.SMTP") as mock_smtp_cls:
+            mock_server = MagicMock()
+            mock_server.has_extn.return_value = True
+            mock_smtp_cls.return_value.__enter__ = MagicMock(return_value=mock_server)
+            mock_smtp_cls.return_value.__exit__ = MagicMock(return_value=False)
+            send_mail(EmailMessage(), "smtp.test", 587, "u", "p")
+            ctx = mock_server.starttls.call_args.kwargs["context"]
+            assert ctx.verify_mode == ssl.CERT_REQUIRED
+            mock_server.login.assert_called_once_with("u", "p")
 
     def test_ehlo_called_twice_on_starttls_path(self):
         """ehlo() must be called before and after starttls() per SMTP spec."""
@@ -302,3 +337,37 @@ class TestCheckEnvPermissions:
         with patch("scholarposter.cli.find_dotenv", return_value=""):
             # Should not raise
             _check_env_permissions(None)
+
+
+@respx.mock
+def test_ntfy_signal_raise_on_http_error():
+    respx.post("https://ntfy.sh/t").mock(return_value=httpx.Response(500))
+    respx.post("http://localhost:8080/v2/send").mock(return_value=httpx.Response(500))
+    messages = []
+    sink = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+    try:
+        NtfyNotifier(topic="t").notify("bluesky", "1", "e")
+        SignalNotifier(
+            api_url="http://localhost:8080", phone_number="+1", recipients=["+2"]
+        ).notify("bluesky", "1", "e")
+    finally:
+        logger.remove(sink)
+    assert any("ntfy notification failed" in m and "500" in m for m in messages)
+    assert any("Signal notification failed" in m and "500" in m for m in messages)
+
+
+def test_digest_uses_verified_tls():
+    from datetime import date
+    from scholarposter.config import DiscoveryConfig
+    from scholarposter.discovery.digest import send_digest
+
+    with patch("scholarposter.notifications.email.smtplib.SMTP_SSL") as mock_ssl_cls, \
+         patch("scholarposter.notifications.email.smtplib.SMTP") as mock_smtp_cls:
+        mock_ssl_cls.return_value.__enter__ = MagicMock(return_value=MagicMock())
+        mock_ssl_cls.return_value.__exit__ = MagicMock(return_value=False)
+        send_digest(
+            [], DiscoveryConfig(enabled=True, digest_email="u@example.com"),
+            date(2026, 4, 7), smtp_host="smtp.test", smtp_port=465,
+        )
+    mock_smtp_cls.assert_not_called()
+    assert mock_ssl_cls.call_args.kwargs["context"].verify_mode == ssl.CERT_REQUIRED

@@ -1,12 +1,13 @@
 """Discovery digest formatting and email dispatch (US-014)."""
 from __future__ import annotations
 
-import smtplib
+import os
 from datetime import date
 from email.message import EmailMessage
 from email.utils import parseaddr
 from scholarposter.config import DiscoveryConfig
 from scholarposter.discovery import CandidatePaper
+from scholarposter.notifications.email import send_mail
 
 _TITLE_WIDTH = 40
 
@@ -54,7 +55,7 @@ def send_digest(
         config: DiscoveryConfig with digest_email set
         digest_date: date label for the subject line
         smtp_host: SMTP server hostname (default localhost)
-        smtp_port: SMTP server port (default 25)
+        smtp_port: SMTP server port (default 25); TLS is required, see send_mail
         from_addr: From address for the email
     """
     safe_email = (config.digest_email or "").replace("\r", "").replace("\n", "")
@@ -75,5 +76,7 @@ def send_digest(
     msg["To"] = to_addr
     msg.set_content(body)
 
-    with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-        server.send_message(msg)
+    send_mail(
+        msg, smtp_host, smtp_port,
+        os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASSWORD"),
+    )

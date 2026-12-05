@@ -202,6 +202,12 @@ class TestSendDigest:
                 return self
             def __exit__(self, *a):
                 pass
+            def ehlo(self):
+                pass
+            def has_extn(self, name):
+                return True
+            def starttls(self, context=None):
+                pass
             def send_message(self, msg):
                 captured.append(msg)
         return FakeSMTP
@@ -286,6 +292,9 @@ class TestSendDigest:
             def __init__(self, *a, **kw): pass
             def __enter__(self): return self
             def __exit__(self, *a): return False
+            def ehlo(self): pass
+            def has_extn(self, name): return True
+            def starttls(self, context=None): pass
             def send_message(self, msg): raise OSError("connection refused")
 
         with patch("smtplib.SMTP", FailSMTP):
@@ -304,7 +313,7 @@ class TestSendDigest:
         cfg = MagicMock()
         cfg.digest_email = "user@example.com\r\nBcc: injected@host.com"
         with patch("scholarposter.discovery.digest.parseaddr") as mock_pa, \
-             patch("scholarposter.discovery.digest.smtplib"):
+             patch("scholarposter.discovery.digest.send_mail"):
             mock_pa.return_value = ("", "user@example.com")
             send_digest([_paper()], cfg, date(2026, 4, 7))
             called_arg = mock_pa.call_args[0][0]
@@ -400,6 +409,9 @@ class TestDiscoverCLIWU6:
             def __init__(self, *a, **kw): pass
             def __enter__(self): return self
             def __exit__(self, *a): pass
+            def ehlo(self): pass
+            def has_extn(self, name): return True
+            def starttls(self, context=None): pass
             def send_message(self, msg): captured.append(msg)
 
         with patch("smtplib.SMTP", FakeSMTP):
@@ -466,6 +478,9 @@ class TestDiscoverCLIWU6:
             def __init__(self, *a, **kw): pass
             def __enter__(self): return self
             def __exit__(self, *a): pass
+            def ehlo(self): pass
+            def has_extn(self, name): return True
+            def starttls(self, context=None): pass
             def send_message(self, msg): captured.append(msg)
 
         with patch("smtplib.SMTP", FakeSMTP):
@@ -507,6 +522,9 @@ class TestDiscoverCLIWU6:
             def __init__(self, *a, **kw): pass
             def __enter__(self): return self
             def __exit__(self, *a): pass
+            def ehlo(self): pass
+            def has_extn(self, name): return True
+            def starttls(self, context=None): pass
             def send_message(self, msg): captured.append(msg)
 
         with patch("smtplib.SMTP", FakeSMTP):
@@ -548,6 +566,9 @@ class TestDiscoverCLIWU6:
             def __init__(self, *a, **kw): pass
             def __enter__(self): return self
             def __exit__(self, *a): pass
+            def ehlo(self): pass
+            def has_extn(self, name): return True
+            def starttls(self, context=None): pass
             def send_message(self, msg): captured.append(msg)
 
         with patch("smtplib.SMTP", FakeSMTP):

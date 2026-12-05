@@ -15,7 +15,7 @@ class NtfyNotifier(BaseNotifier):
         url = f"{self._server}/{self._topic}"
         message = self.format_message(platform, toot_id, error)
         try:
-            httpx.post(
+            resp = httpx.post(
                 url,
                 content=message.encode(),
                 headers={
@@ -25,5 +25,6 @@ class NtfyNotifier(BaseNotifier):
                 },
                 timeout=10,
             )
+            resp.raise_for_status()
         except Exception as e:
             logger.warning(f"ntfy notification failed: {e}")
