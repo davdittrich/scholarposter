@@ -431,6 +431,34 @@ class TestBibliography:
             mgr.load_bibliography()
         assert (state_dir / "bibliography.json.bak").read_text() == "{not valid json"
 
+    def test_corrupt_bibliography_message_says_moved_when_no_bak(self, mgr, state_dir):
+        bib_path = state_dir / "bibliography.json"
+        bib_path.write_text("{not valid json")
+        with pytest.raises(ValueError) as exc:
+            mgr.load_bibliography()
+        bak = state_dir / "bibliography.json.bak"
+        assert f"moved to {bak}" in str(exc.value)
+        assert not bib_path.exists()
+
+    def test_corrupt_bibliography_message_names_the_file_that_stays_when_bak_exists(self, mgr, state_dir):
+        bib_path = state_dir / "bibliography.json"
+        bak = state_dir / "bibliography.json.bak"
+        bak.write_bytes(b"first")
+        bib_path.write_text("{not valid json")
+        with pytest.raises(ValueError) as exc:
+            mgr.load_bibliography()
+        msg = str(exc.value)
+        assert f"left in place at {bib_path}" in msg
+        assert "already exists" in msg
+        assert "moved" not in msg
+        assert bib_path.read_text() == "{not valid json"
+        assert bak.read_bytes() == b"first"
+
+    def test_state_dir_has_no_default(self):
+        """No default directory: a StateManager built without one would write into the working directory."""
+        with pytest.raises(TypeError):
+            StateManager()
+
     def test_append_bibliography_new_entry(self, mgr, state_dir):
         """Appending a new entry writes it to bibliography.json."""
         entry = _make_entry()

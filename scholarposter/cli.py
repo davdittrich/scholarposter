@@ -22,9 +22,8 @@ from mastodon import Mastodon, MastodonAPIError
 
 from scholarposter.audit.log import build_audit_record
 from scholarposter.collector import MastodonCollector
-from pydantic import ValidationError
 
-from scholarposter.config import ConfigError, EnrichmentConfig, NotificationBackendConfig, PlatformConfig, ScholarposterConfig, load_config
+from scholarposter.config import NotificationBackendConfig, PlatformConfig, ScholarposterConfig, load_config
 from scholarposter.enrichment.pipeline import EnrichmentPipeline
 from scholarposter.filters import evaluate_filters
 from scholarposter.models import BibliographyEntry, PlatformState, PostResult, PostStatus, UnifiedPost
@@ -91,11 +90,6 @@ def setup_logging(level: str = "INFO", log_file: Optional[str] = None,
                    filter=_redact_filter)  # type: ignore[arg-type]
 
 
-# A present config file that fails to parse or validate must stop the command: falling back to defaults
-# would give the default summarizer chain, which reaches cloud agy.
-_REJECTED_CONFIG = (ConfigError, ValidationError, tomllib.TOMLDecodeError)
-
-
 def _exit_on_config_error(exc: Exception) -> NoReturn:
     """One owner of the rule: a config that fails validation prints one message and exits 1."""
     typer.echo(f"Config error: {exc}", err=True)
@@ -103,7 +97,11 @@ def _exit_on_config_error(exc: Exception) -> NoReturn:
 
 
 def _require_config(config: Path) -> ScholarposterConfig:
-    """One owner of the load rule for the commands that need a config: a missing or invalid file exits 1."""
+    """One owner of the load rule for the commands that need a config: a missing or invalid file exits 1.
+
+    No fallback to defaults: the default summarizer chain reaches cloud agy, and a default state
+    directory would write into the working directory.
+    """
     try:
         return load_config(config)
     except FileNotFoundError:
@@ -150,23 +148,14 @@ def _alerting(
     return notifiers, partial(_alert_once_per_day, state_mgr, notifiers)
 
 
-def _load_config_and_state(config: Path) -> tuple[StateManager, Optional[Any]]:
-    """Load config and construct StateManager.
-
-    Returns (state_mgr, cfg). A present config that fails validation exits 1 (no default-chain fallback).
-    On any other config failure, returns (StateManager(), None).
-    """
-    try:
-        cfg = load_config(config)
-    except _REJECTED_CONFIG as e:
-        _exit_on_config_error(e)
-    except Exception:
-        return StateManager(), None
+def _load_config_and_state(config: Path) -> tuple[StateManager, ScholarposterConfig]:
+    """Load config and construct StateManager. A missing or invalid config exits 1 (`_require_config`)."""
+    cfg = _require_config(config)
     return StateManager.from_config(cfg, config.parent.resolve()), cfg
 
 
 def _load_bibliography_or_exit(state_mgr: StateManager) -> list[dict]:
-    """A corrupt bibliography file was moved to .bak: print that message and exit 1."""
+    """A corrupt bibliography file was moved to .bak, or left in place when a .bak exists: print the message and exit 1."""
     try:
         return state_mgr.load_bibliography()
     except ValueError as e:
@@ -561,18 +550,11 @@ def status(
     quiet: bool = typer.Option(False, "--quiet", help="Suppress INFO logging"),
 ) -> None:
     """Show last posted toot ID per platform."""
-    try:
-        cfg = load_config(config)
-    except _REJECTED_CONFIG as e:
-        _exit_on_config_error(e)
-    except Exception as e:
-        typer.echo(f"Warning: config load failed ({e}). Showing local state only.", err=True)
-        cfg = None
-
-    log_level = "DEBUG" if verbose else ("WARNING" if quiet else (cfg.logging.level if cfg else "INFO"))
+    cfg = _require_config(config)
+    log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
     setup_logging(level=log_level)
 
-    state_mgr = StateManager.from_config(cfg, config.parent.resolve()) if cfg else StateManager()
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
     # Only posting platforms: state also holds the "mastodon" alert date, which is no platform.
     state = {p: d for p, d in state_mgr.load_state().items() if p in _POSTING_PLATFORMS}
 
@@ -582,21 +564,20 @@ def status(
 
     # Try to get pending counts via Mastodon API
     pending_counts: dict[str, str] = {}
-    if cfg:
-        try:
-            mastodon = _build_mastodon_client(cfg)
-            user_id = mastodon.me()["id"]
-            for plat, data in state.items():
-                last_id = data.get("last_toot_id")
-                if last_id:
-                    kwargs: dict = {"exclude_replies": True, "limit": 50, "min_id": last_id}
-                    toots = mastodon.account_statuses(user_id, **kwargs)
-                    count = len(toots)
-                    pending_counts[plat] = f"{count}+" if count >= 50 else str(count)
-                else:
-                    pending_counts[plat] = "?"
-        except Exception as e:
-            logger.debug(f"Could not fetch pending counts: {e}")
+    try:
+        mastodon = _build_mastodon_client(cfg)
+        user_id = mastodon.me()["id"]
+        for plat, data in state.items():
+            last_id = data.get("last_toot_id")
+            if last_id:
+                kwargs: dict = {"exclude_replies": True, "limit": 50, "min_id": last_id}
+                toots = mastodon.account_statuses(user_id, **kwargs)
+                count = len(toots)
+                pending_counts[plat] = f"{count}+" if count >= 50 else str(count)
+            else:
+                pending_counts[plat] = "?"
+    except Exception as e:
+        logger.debug(f"Could not fetch pending counts: {e}")
 
     # Load .env for token expiry display
     env_path = config.parent.resolve() / ".env"
@@ -955,7 +936,7 @@ def enrich(
 ) -> None:
     """Enrich a URL: resolve, extract metadata, look up DOI, summarize."""
     state_mgr, cfg = _load_config_and_state(config)
-    enrichment_cfg = cfg.enrichment if cfg else EnrichmentConfig()
+    enrichment_cfg = cfg.enrichment
 
     if not summarize:
         enrichment_cfg = enrichment_cfg.model_copy(
@@ -1027,14 +1008,13 @@ def discover(
     import json as json_mod
 
     import httpx as _httpx
-    from scholarposter.config import DiscoveryConfig as _DiscoveryConfig
     from scholarposter.discovery.cache import DiscoveryCache as _DiscoveryCache
     from scholarposter.discovery.graph import cited_by as _cited_by, cites as _cites, co_cited as _co_cited
     from scholarposter.doi_norm import normalize_doi
 
     state_mgr, cfg = _load_config_and_state(config)
-    email = cfg.enrichment.crossref.etiquette_email if cfg else ""
-    effective_cfg = cfg.discovery if cfg else _DiscoveryConfig()
+    email = cfg.enrichment.crossref.etiquette_email
+    effective_cfg = cfg.discovery
     if limit is None:
         limit = effective_cfg.limit
 
@@ -1121,7 +1101,7 @@ def discover(
 
     # Same backend rule as the notifier build; the localhost defaults apply only when no backend is usable.
     smtp_host, smtp_port, from_addr = "localhost", 25, "scholarposter@localhost"
-    backend = next(_email_backends(cfg.notifications.backends), None) if cfg else None
+    backend = next(_email_backends(cfg.notifications.backends), None)
     if backend:
         smtp_host, smtp_port, from_addr = backend.smtp_host, backend.smtp_port, backend.from_addr
 

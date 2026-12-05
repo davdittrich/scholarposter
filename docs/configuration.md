@@ -213,8 +213,10 @@ ntfy and Signal notifiers log a warning on any HTTP 4xx/5xx response.
 State files are resolved relative to the directory containing `config.toml`, not the
 working directory. This ensures all commands (`run`, `retry`, `status`, `bibliography`,
 `enrich`, `discover`) read and write the same files regardless of where you invoke
-scholarposter from. One exception: when the config file is missing, `status`,
-`bibliography`, `enrich` and `discover` fall back to the working directory. All state files are written atomically (write to a temp file, then
+scholarposter from. A missing config file stops `run`, `retry`, `status`, `bibliography`,
+`enrich`, `discover`, `audit`, `sync-engagement`, `set-watermark` and `config validate` with
+`Config not found` and exit 1: none of them falls back to the working directory or creates a
+file there. All state files are written atomically (write to a temp file, then
 rename) and created with `0o600` permissions; no partial write is visible to a
 concurrent reader. Two more files appear in the same directory after the first `discover`
 run with `cache_ttl_hours > 0`: `discovery_cache.json` and its lock file

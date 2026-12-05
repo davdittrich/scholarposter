@@ -106,7 +106,7 @@ def download_media(
     return _fetch(url, max_bytes, timeout, accept)
 
 
-def generate_card_thumbnail(title: str, subtitle: str, cfg: "ThumbnailFallbackConfig") -> bytes:
+def generate_card_thumbnail(title: str, cfg: "ThumbnailFallbackConfig") -> bytes:
     from PIL import ImageDraw, ImageFont
     img = Image.new("RGB", (cfg.width, cfg.height), color=cfg.background_color)
     draw = ImageDraw.Draw(img)

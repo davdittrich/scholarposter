@@ -72,7 +72,7 @@ def read_records(path: Path) -> list[dict | str]:
 class StateManager:
     def __init__(
         self,
-        state_dir: Path = Path("."),
+        state_dir: Path,
         state_file: str = "state.json",
         cache_file: str = "cache.json",
         lock_file: str = "scholarposter.lock",
@@ -207,9 +207,12 @@ class StateManager:
             return data
         except ValueError as e:  # JSONDecodeError and UnicodeDecodeError subclass it
             bak = path.with_name(path.name + ".bak")
-            if not bak.exists():
+            if bak.exists():
+                outcome = f"left in place at {path}; {bak} already exists"
+            else:
                 os.replace(path, bak)
-            raise ValueError(f"{path} is corrupt ({e}); original kept at {bak}") from e
+                outcome = f"moved to {bak}"
+            raise ValueError(f"{path} is corrupt ({e}); original {outcome}") from e
 
     def _save_bibliography(self, data: list) -> None:
         self._atomic_write(self._bibliography_path, data)

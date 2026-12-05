@@ -745,7 +745,7 @@ class TestStatusCommand:
     def test_status_shows_last_error(self, tmp_path):
         from scholarposter.state import StateManager
         state_file = tmp_path / "state.json"
-        state_mgr = StateManager(state_file=str(state_file))
+        state_mgr = StateManager(state_dir=tmp_path, state_file=str(state_file))
         from scholarposter.models import PlatformState
         state_mgr.update_platform_state("bluesky", PlatformState(
             last_toot_id=42,
@@ -758,7 +758,7 @@ class TestStatusCommand:
              patch("scholarposter.cli.Mastodon"):
             mock_cfg.return_value.state.state_file = str(state_file)
             mock_cfg.return_value.logging.level = "INFO"
-            real_state = StateManager(state_file=str(state_file))
+            real_state = StateManager(state_dir=tmp_path, state_file=str(state_file))
             mock_sm_cls.from_config.return_value = real_state
 
             config_file = tmp_path / "config.toml"
@@ -772,7 +772,7 @@ class TestStatusCommand:
         from scholarposter.state import StateManager as RealSM
         from scholarposter.models import PlatformState
         state_file = tmp_path / "state.json"
-        sm = RealSM(state_file=str(state_file))
+        sm = RealSM(state_dir=tmp_path, state_file=str(state_file))
         sm.update_platform_state("bluesky", PlatformState(
             last_toot_id=100, last_status="posted",
         ))
@@ -786,7 +786,7 @@ class TestStatusCommand:
             mock_cfg.return_value.logging.level = "INFO"
             mock_cfg.return_value.mastodon.credentials_file = "t.secret"
             mock_cfg.return_value.mastodon.instance = "https://fediscience.org"
-            mock_sm_cls.from_config.return_value = RealSM(state_file=str(state_file))
+            mock_sm_cls.from_config.return_value = RealSM(state_dir=tmp_path, state_file=str(state_file))
             mock_masto = MagicMock()
             mock_masto.me.return_value = {"id": "42"}
             mock_masto.account_statuses.return_value = [{}, {}, {}]  # 3 pending
@@ -800,7 +800,7 @@ class TestStatusCommand:
         from scholarposter.state import StateManager as RealSM
         from scholarposter.models import PlatformState
         state_file = tmp_path / "state.json"
-        sm = RealSM(state_file=str(state_file))
+        sm = RealSM(state_dir=tmp_path, state_file=str(state_file))
         sm.update_platform_state("bluesky", PlatformState(
             last_toot_id=100, last_status="posted",
         ))
@@ -814,7 +814,7 @@ class TestStatusCommand:
             mock_cfg.return_value.logging.level = "INFO"
             mock_cfg.return_value.mastodon.credentials_file = "t.secret"
             mock_cfg.return_value.mastodon.instance = "https://fediscience.org"
-            mock_sm_cls.from_config.return_value = RealSM(state_file=str(state_file))
+            mock_sm_cls.from_config.return_value = RealSM(state_dir=tmp_path, state_file=str(state_file))
             mock_masto_cls.side_effect = Exception("auth failed")
             config_file = tmp_path / "config.toml"
             config_file.write_text(_BASE_TOML)
@@ -1074,36 +1074,6 @@ class TestConfigLoadErrors:
             "--platform", "bluesky", "--toot-id", "99",
         ])
         assert result.exit_code == 1
-
-
-class TestStatusBrokenConfig:
-    """status with a broken config must warn on stderr but still show local state."""
-
-    def test_status_broken_config_warns_and_shows_state(self, tmp_path):
-        from scholarposter.state import StateManager as RealSM
-        from scholarposter.models import PlatformState
-
-        state_file = tmp_path / "state.json"
-        sm = RealSM(state_file=str(state_file))
-        sm.update_platform_state("bluesky", PlatformState(
-            last_toot_id=77, last_status="posted",
-        ))
-
-        with (
-            patch("scholarposter.cli.load_config", side_effect=Exception("parse error")),
-            patch("scholarposter.cli.StateManager") as mock_sm_cls,
-        ):
-            mock_sm_cls.return_value = RealSM(state_file=str(state_file))
-            missing = tmp_path / "missing.toml"
-            result = runner.invoke(app, ["status", "--config", str(missing)])
-
-        # Should not crash
-        assert result.exit_code == 0
-        # State must be shown
-        assert "bluesky" in result.output
-        # Warning must be present
-        combined = result.output
-        assert "warning" in combined.lower() or "config" in combined.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -1443,6 +1413,27 @@ class TestRequireConfig:
         result = runner.invoke(app, ["config", "--config", str(tmp_path / "missing.toml"), "validate"])
         assert result.exit_code == 1
         assert "Config not found" in result.output
+
+    @pytest.mark.parametrize("args", [
+        ["run"],
+        ["retry", "--platform", "bluesky", "--toot-id", "1"],
+        ["status"],
+        ["bibliography"],
+        ["enrich", "https://example.org/x"],
+        ["discover"],
+        ["audit"],
+        ["sync-engagement"],
+        ["set-watermark", "--toot-id", "1"],
+        ["config", "validate"],
+    ], ids=lambda a: "-".join(a[:2]) if a[0] == "config" else a[0])
+    def test_missing_default_config_writes_no_file(self, tmp_path, monkeypatch, args):
+        """The default `config.toml` is missing in an empty working directory: friendly exit, no file."""
+        monkeypatch.chdir(tmp_path)
+        with patch("scholarposter.cli.EnrichmentPipeline"):
+            result = runner.invoke(app, args)
+        assert result.exit_code == 1, result.output
+        assert "Config not found" in result.output
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestRetryLogFile:

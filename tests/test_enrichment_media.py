@@ -220,7 +220,7 @@ class TestGenerateCardThumbnail:
         from io import BytesIO
         from PIL import Image
         from scholarposter.enrichment.media import generate_card_thumbnail
-        data = generate_card_thumbnail("Test Title", "example.com", self._cfg())
+        data = generate_card_thumbnail("Test Title", self._cfg())
         img = Image.open(BytesIO(data))
         assert img.format == "JPEG"
         assert img.size == (1200, 627)
@@ -229,14 +229,14 @@ class TestGenerateCardThumbnail:
         """T-50: title longer than card width word-wraps; no IndexError or overflow."""
         from scholarposter.enrichment.media import generate_card_thumbnail
         long_title = "A Very Long Title That Should Definitely Exceed The Card Width And Trigger Word Wrapping Behavior"
-        data = generate_card_thumbnail(long_title, "example.com", self._cfg())
+        data = generate_card_thumbnail(long_title, self._cfg())
         assert len(data) > 0
 
-    def test_empty_title_and_subtitle_no_exception(self):
-        """T-51: empty title and subtitle complete without exception; valid JPEG."""
+    def test_empty_title_no_exception(self):
+        """T-51: empty title completes without exception; valid JPEG."""
         from io import BytesIO
         from PIL import Image
         from scholarposter.enrichment.media import generate_card_thumbnail
-        data = generate_card_thumbnail("", "", self._cfg())
+        data = generate_card_thumbnail("", self._cfg())
         img = Image.open(BytesIO(data))
         assert img.format == "JPEG"

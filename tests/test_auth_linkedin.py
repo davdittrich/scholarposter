@@ -13,7 +13,7 @@ def test_hard_error_exit_2_no_secret_in_output(tmp_path):
     secret = "s3cr3t-value"
     (tmp_path / ".env").write_text(f"LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET={secret}\n")
     config = tmp_path / "config.toml"
-    config.write_text("")
+    config.write_text('[mastodon]\ninstance = "https://x.org"\ncredentials_file = "t.secret"\n')
 
     with (
         patch("scholarposter.auth.cli.is_headless", return_value=True),
@@ -31,7 +31,7 @@ def test_value_error_exits_2_short_no_secret(tmp_path):
     """A ValueError (e.g. resp.json()) must not leave a traceback or its text."""
     (tmp_path / ".env").write_text("LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET=csecret")
     config = tmp_path / "config.toml"
-    config.write_text("")
+    config.write_text('[mastodon]\ninstance = "https://x.org"\ncredentials_file = "t.secret"\n')
 
     with (
         patch("scholarposter.auth.cli.is_headless", return_value=True),
@@ -50,7 +50,7 @@ def test_typer_exit_keeps_its_own_code(tmp_path):
     import typer
     (tmp_path / ".env").write_text("LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET=csecret")
     config = tmp_path / "config.toml"
-    config.write_text("")
+    config.write_text('[mastodon]\ninstance = "https://x.org"\ncredentials_file = "t.secret"\n')
 
     with (
         patch("scholarposter.auth.cli.is_headless", return_value=True),
@@ -61,14 +61,15 @@ def test_typer_exit_keeps_its_own_code(tmp_path):
     assert result.exit_code == 7
 
 
-def test_missing_config_keeps_tokens_and_exits_2(tmp_path):
-    """load_config runs after the token write: a missing config must not lose the token or raise."""
-    (tmp_path / ".env").write_text("LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET=csecret\n")
+def test_missing_config_exits_2_before_any_write(tmp_path):
+    """The config loads before the OAuth flow: a missing config starts no flow and writes nothing."""
+    env_text = "LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET=csecret"
+    (tmp_path / ".env").write_text(env_text)
     config = tmp_path / "config.toml"  # never created
 
     with (
         patch("scholarposter.auth.cli.is_headless", return_value=True),
-        patch("scholarposter.auth.cli.wait_for_callback_headless", return_value="c"),
+        patch("scholarposter.auth.cli.wait_for_callback_headless", return_value="c") as callback,
         patch("scholarposter.auth.cli.exchange_code",
               return_value={"access_token": "tok123", "expires_in": 5000000}),
         patch("scholarposter.auth.cli.fetch_member_urn", return_value="urn:li:person:abc"),
@@ -77,8 +78,10 @@ def test_missing_config_keeps_tokens_and_exits_2(tmp_path):
 
     assert result.exit_code == 2, result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert "tok123" in (tmp_path / ".env").read_text()
     assert "config" in result.output.lower()
+    callback.assert_not_called()
+    assert (tmp_path / ".env").read_text() == env_text
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".env"]
 
 
 def test_auth_linkedin_lock_busy_names_saved_token(tmp_path):

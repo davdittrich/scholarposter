@@ -9,7 +9,7 @@ Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).
 *   **Log file location.** `[logging] file` now resolves against the config directory, not the working directory. Existing crontabs that redirect cron output to `<config dir>/scholarposter.log` must redirect to `scholarposter.cron.log` instead, or the cron output and the log share one file. Edit the crontab by hand (`crontab -e`); `install.sh` only fixes new installs. See "Migrating an existing crontab" in the README.
 *   **`agy` timeout.** `[agy] timeout_seconds` now applies to each `agy` call, not to a whole summary.
 *   **One lock file.** `scholarposter.lock` now guards `sync-engagement` too. The `audit.lock` file is gone. Delete it by hand.
-*   **Corrupt `bibliography.json`.** A corrupt file now stops the commands that read it. The file is kept as `bibliography.json.bak`. Fix or remove the `.bak` file, then run the command again.
+*   **Corrupt `bibliography.json`.** A corrupt file now stops the commands that read it. The file is moved to `bibliography.json.bak`, or stays in place when a `.bak` file already exists, and the error says which. Fix or remove the `.bak` file, then run the command again.
 *   **`install.sh`.** The script no longer edits your shell rc file. It prints the `PATH` line for you to add.
 *   **`discovery.limit`.** A value above 100 now loads as 100 and logs a warning, so an old config still loads. `auth linkedin` and `auth mastodon` now print a short `Error: ...` line and exit 2 on any unexpected error.
 *   **Removed settings.** `audit.min_report_sample`, `discovery.sources` and `refresh_failure_count` in `state.json` did nothing. Old config files with these keys still load.
@@ -46,6 +46,9 @@ Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).
 *   `discover --json` with `--email-digest` or `digest_auto` now sends the digest. Under `--json` the status lines go to stderr, so stdout stays JSON.
 *   `skip_hashtags` and `require_hashtags` accept a leading `#`, like `hashtag_rules`.
 *   `docs/commands.md` states the real `--dry-run` rule for `run` and `retry`, the `discover` options, and the `doi` and `url` rewrite of the BibTeX output.
+*   A missing config file no longer sends `status`, `bibliography`, `enrich` or `discover` to the working directory, where they created files. Like `run`, they now print `Config not found` and exit 1. `StateManager` has no default directory any more. `auth linkedin` loads the config before it starts the OAuth flow, so a missing or invalid config exits 2 with nothing written (before, it saved the token first).
+*   The `bibliography.json is corrupt` error says what happened to the file: `moved to <path>.bak`, or `left in place` when a `.bak` file already exists. It said `kept at .bak` in both cases.
+*   `generate_card_thumbnail` lost its unused `subtitle` argument.
 
 ### Changed
 

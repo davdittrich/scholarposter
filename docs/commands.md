@@ -14,16 +14,16 @@ This table is the one owner of the exit codes. A Click usage error (for example 
 |---------|---|---|---|
 | `run` | Done, including a failed post, no new toot, or a busy lock (another instance runs) | Missing or invalid config; revoked Mastodon token (HTTP 401) | Invalid `--platform` |
 | `retry` | The post succeeded, or the lock is busy | The post failed or was skipped; platform not configured; missing or invalid config; revoked Mastodon token | Invalid `--platform` |
-| `status` | Done, including an empty state | Invalid config (a missing config only warns and shows local state) | |
+| `status` | Done, including an empty state | Missing or invalid config | |
 | `config validate` | Config printed | Missing or invalid config | Unknown action |
 | `config-update` | Done or already up to date | The shipped example is missing | |
-| `bibliography` | Done, including an empty bibliography | Corrupt bibliography; invalid config | Unknown `--format` |
-| `enrich` | Done | No enrichment data; invalid config | |
-| `discover` | Done, including no new papers | Invalid config; empty or corrupt bibliography; digest failed or `digest_email` unset with `--email-digest` | Unknown mode; invalid `--since` |
+| `bibliography` | Done, including an empty bibliography | Corrupt bibliography; missing or invalid config | Unknown `--format` |
+| `enrich` | Done | No enrichment data; missing or invalid config | |
+| `discover` | Done, including no new papers | Missing or invalid config; empty or corrupt bibliography; digest failed or `digest_email` unset with `--email-digest` | Unknown mode; invalid `--since` |
 | `audit` | Done, including no matching record | Missing or invalid config; audit disabled | Invalid `--since` or `--until` |
 | `sync-engagement` | Done with no errors | Missing or invalid config; audit disabled; busy lock; Bluesky credentials missing or login failed; one or more records failed | |
 | `set-watermark` | Done, or you declined the prompt | Missing or invalid config; busy lock; Mastodon error with `--date` | Not exactly one of `--toot-id`, `--toot-url`, `--date`; invalid platform, URL or date |
-| `auth linkedin`, `auth mastodon` | Authorized, or you declined the overwrite prompt of `auth mastodon` | | Any error, with one `Error: ...` line |
+| `auth linkedin`, `auth mastodon` | Authorized, or you declined the overwrite prompt of `auth mastodon` | | Any error, with one `Error: ...` line, including a missing or invalid config for `auth linkedin` |
 
 ---
 
@@ -146,7 +146,7 @@ scholarposter status
 
 Queries the Mastodon API for the pending toot count: toots newer than `last_toot_id`, replies excluded, counted up to 50 (shown as `50+`). Pending shows `?` if
 the API is unreachable or the platform has no `last_toot_id`. The `mastodon` entry of `state.json` (the revoked-token alert date) is not listed.
-With an invalid config, `status` exits 1. With a missing config it warns and reads the state files of the working directory.
+With a missing or invalid config, `status` exits 1 (see [Exit codes](#exit-codes)).
 
 When a platform has accumulated failure history, `status` shows a `Recent failures (N):` block
 immediately after the per-platform line, listing the last 10 failures with timestamp, toot ID,
@@ -164,7 +164,7 @@ Authorize scholarposter to post to LinkedIn via OAuth 2.0.
 | `--config` | `config.toml` | Path to config file (`.env` is resolved from the same directory) |
 | `--port` | `8080` | Local port for the OAuth callback server |
 
-Requires `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` in the `.env` file of the config directory (the shell environment does not count). Without them, the command prints the setup steps and exits 2. See [auth-linkedin.md](auth-linkedin.md) for setup.
+Requires `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` in the `.env` file of the config directory (the shell environment does not count). Without them, the command prints the setup steps and exits 2. The command loads the config first: a missing or invalid config prints `Error: config could not be loaded` and exits 2 before the OAuth flow, with nothing written. See [auth-linkedin.md](auth-linkedin.md) for setup.
 
 ### `scholarposter auth mastodon`
 
@@ -249,7 +249,7 @@ Each entry in `bibliography.json` contains:
 Entries are deduplicated by DOI, ignoring case and any `doi.org` prefix. When the same paper is shared to multiple platforms, the `platforms` list is merged in first-seen order.
 
 If `bibliography.json` is not valid JSON or not a list, scholarposter moves it to
-`bibliography.json.bak` and raises an error that names the path. `bibliography` and `discover` exit 1; `run` and `retry` log `Bibliography not updated` and carry on. After the move, `bibliography.json` no longer exists, so the next command starts an empty bibliography. To recover the entries, repair the `.bak` file (a JSON list) and rename it to `bibliography.json`. If a `.bak` file already exists, scholarposter keeps it and leaves the bad file in place: remove or repair one of the two files.
+`bibliography.json.bak` and raises an error that says so and names the path. `bibliography` and `discover` exit 1; `run` and `retry` log `Bibliography not updated` and carry on. After the move, `bibliography.json` no longer exists, so the next command starts an empty bibliography. To recover the entries, repair the `.bak` file (a JSON list) and rename it to `bibliography.json`. If a `.bak` file already exists, scholarposter keeps it and leaves the bad file in place, and the error says so (`original left in place at <path>; <path>.bak already exists`): remove or repair one of the two files.
 
 ### `enrich`
 
@@ -273,7 +273,7 @@ The `--json` flag outputs all enrichment fields including:
 
 Human-readable output shows Title, DOI, Abstract (truncated to 200 chars), Resolved URL, and Summary.
 
-Without a config file it uses the default settings and keeps its cache in the working directory. An invalid config exits 1. `enrich` does not load `.env`.
+A missing or invalid config exits 1; `enrich` has no default settings to fall back to. Its cache lives in the config directory. `enrich` does not load `.env`.
 
 ### `discover`
 

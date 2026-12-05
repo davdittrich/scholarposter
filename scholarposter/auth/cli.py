@@ -77,6 +77,12 @@ def linkedin(
     port: int = typer.Option(8080, help="Local callback server port"),
 ) -> None:
     """Authorize scholarposter to post to LinkedIn."""
+    # Load the config first: a missing or invalid one must stop the command before it writes `.env`.
+    try:
+        cfg = load_config(config)
+    except Exception as e:
+        typer.echo(f"Error: config could not be loaded: {config} ({_short(e)})", err=True)
+        raise typer.Exit(code=2)
     env_path = config.parent.resolve() / ".env"
     env = read_env(env_path)
 
@@ -120,11 +126,6 @@ def linkedin(
     })
 
     # FR-61: reset auth state on successful re-auth (the token is already saved above)
-    try:
-        cfg = load_config(config)
-    except Exception as e:
-        typer.echo(f"Error: credentials saved to .env, but config could not be loaded: {_short(e)}", err=True)
-        raise typer.Exit(code=2)
     state_mgr = StateManager.from_config(cfg, config.parent.resolve())
     if not state_mgr.acquire_lock():
         typer.echo(

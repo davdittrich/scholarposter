@@ -71,10 +71,9 @@ class LinkedInAdapter(BaseAdapter):
             _best = max(unified_post.links, key=lambda item: item.enrichment_rank)
             if self._enrichment_cfg.thumbnail_fallback.enabled and not _best.thumbnail_bytes:
                 try:
-                    _subtitle = urlparse(_best.resolved_url or _best.original_url).netloc
                     _best = _best.model_copy(update={
                         "thumbnail_bytes": generate_card_thumbnail(
-                            _best.card_title or "", _subtitle, self._enrichment_cfg.thumbnail_fallback
+                            _best.card_title or "", self._enrichment_cfg.thumbnail_fallback
                         )
                     })
                 except Exception:

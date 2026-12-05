@@ -395,7 +395,7 @@ scholarposter/
 | After upgrade, new features don't appear in config | Missing config keys | Run `scholarposter config-update` to append new options |
 | `Missing BLUESKY_EMAIL or BLUESKY_PASSWORD env vars` | `.env` missing or not in the config directory | Verify that `.env` sits next to `config.toml` and holds both keys |
 | `Config error: ...` | `config.toml` fails validation (for example an old `backend` key) | Fix the named key; see [docs/configuration.md](docs/configuration.md) |
-| `bibliography.json is corrupt` | The file is invalid JSON or not a list | The original is kept as `bibliography.json.bak`; see [docs/commands.md](docs/commands.md#bibliography) |
+| `bibliography.json is corrupt` | The file is invalid JSON or not a list | The original is moved to `bibliography.json.bak`, or stays in place when a `.bak` file exists; see [docs/commands.md](docs/commands.md#bibliography) |
 | `LinkedIn token expired. Run: scholarposter auth linkedin` | A 401 marked the token as expired | Run `scholarposter auth linkedin` |
 | `Mastodon token revoked` | App authorization removed | Re-run `scholarposter auth mastodon`; see [docs/auth-mastodon.md](docs/auth-mastodon.md) |
 

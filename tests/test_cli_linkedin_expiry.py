@@ -42,7 +42,7 @@ def test_bad_expiry_is_skipped(monkeypatch):
 def test_status_with_naive_or_bad_expiry(tmp_path, monkeypatch, value, shown):
     monkeypatch.setenv("LINKEDIN_TOKEN_EXPIRES_AT", value)
     state_file = tmp_path / "state.json"
-    real = StateManager(state_file=str(state_file))
+    real = StateManager(state_dir=tmp_path, state_file=str(state_file))
     real.update_platform_state("linkedin", PlatformState(last_toot_id=1, last_status="posted"))
     with patch("scholarposter.cli.load_config") as cfg, \
          patch("scholarposter.cli.StateManager") as sm, \
