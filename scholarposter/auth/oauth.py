@@ -12,7 +12,7 @@ _USERINFO_URL = "https://api.linkedin.com/v2/userinfo"
 
 
 class OAuthHardError(OAuthError):
-    """Non-recoverable OAuth error (401, invalid_grant). Triggers auth_expired."""
+    """Non-recoverable OAuth error (401, invalid_grant)."""
 
 
 def exchange_code(

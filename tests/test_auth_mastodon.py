@@ -238,6 +238,28 @@ class TestConfigTomlUpdate:
         assert data["enrichment"]["enabled"] is True
         assert data["logging"]["level"] == "INFO"
 
+    def test_update_config_toml_preserves_comments(self, tmp_path):
+        config = tmp_path / "config.toml"
+        config.write_text(
+            "# my notes\n[mastodon]\n"
+            'instance = "https://old.social"  # old host\n'
+            'credentials_file = "old.secret"\n\n'
+            "# --- added by config-update ---\n"
+            "# [discovery]\n# limit = 20\n\n"
+            '[logging]\n# keep this\nlevel = "INFO"\n'
+        )
+
+        _update_config_toml(config, "https://new.social", "new.secret")
+
+        text = config.read_text()
+        for kept in ("# my notes", "# old host", "# --- added by config-update ---",
+                     "# [discovery]", "# limit = 20", "# keep this"):
+            assert kept in text, text
+        import tomllib
+        data = tomllib.loads(text)
+        assert data["mastodon"] == {"instance": "https://new.social", "credentials_file": "new.secret"}
+        assert data["logging"]["level"] == "INFO"
+
     def test_creates_config_if_missing(self, tmp_path):
         config = tmp_path / "config.toml"
         _update_config_toml(config, "https://new.social", "cred.secret")
@@ -326,6 +348,7 @@ def _run_real_server_flow(tmp_path, paths):
 def test_wrong_state_rejected_real_server(tmp_path):
     result, log_in = _run_real_server_flow(tmp_path, ["/callback?code=c&state=bad"])
     assert result.exit_code != 0, result.output
+    assert "Invalid state" in result.output  # a lost callback also exits non-zero (timeout)
     log_in.assert_not_called()
 
 

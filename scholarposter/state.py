@@ -310,11 +310,15 @@ class StateManager:
     def acquire_lock(self) -> bool:
         try:
             fd = os.open(str(self._lock_path), os.O_CREAT | os.O_WRONLY)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self._lock_fd = fd
-            return True
         except OSError:
             return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)  # busy lock: do not leak the fd
+            return False
+        self._lock_fd = fd
+        return True
 
     def release_lock(self) -> None:
         if self._lock_fd is not None:

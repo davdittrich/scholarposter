@@ -11,6 +11,7 @@
 *   **`install.sh`.** The script no longer edits your shell rc file. It prints the `PATH` line for you to add.
 *   **`discovery.limit`.** A value above 100 now loads as 100 and logs a warning, so an old config still loads. `auth linkedin` and `auth mastodon` now print a short `Error: ...` line and exit 2 on any unexpected error.
 *   **Removed settings.** `audit.min_report_sample`, `discovery.sources` and `refresh_failure_count` in `state.json` did nothing. Old config files with these keys still load.
+*   **`tomli_w` replaced by `tomlkit`.** `auth mastodon` now keeps the comments in `config.toml`. Re-run `install.sh` to install the new dependency.
 
 ### Fixed
 
@@ -24,6 +25,8 @@
 *   PDF links are opened once and closed.
 *   A `LINKEDIN_TOKEN_EXPIRES_AT` or toot `created_at` without a time zone counts as UTC and no longer crashes `run` or `status`.
 *   `.gitignore` no longer hides `scholarposter/config.py`. It ignores `discovery_cache.json` and `*.json.lock`.
+*   `auth mastodon` keeps the comments and blank lines of `config.toml` and changes only the `[mastodon]` keys.
+*   `auth linkedin` with a busy run lock now says that the token is saved and the state still says `auth_expired`, and names the command to run again. A busy lock no longer leaks a file descriptor.
 
 ### Changed
 

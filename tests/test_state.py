@@ -152,6 +152,19 @@ class TestFileLocking:
         assert mgr2.acquire_lock() is False
         mgr1.release_lock()
 
+    def test_failed_acquire_leaks_no_fd(self, state_dir):
+        """A busy lock must not leave the lock file open (one fd per failed try)."""
+        mgr1 = StateManager(state_dir=state_dir)
+        mgr2 = StateManager(state_dir=state_dir)
+        assert mgr1.acquire_lock() is True
+        try:
+            before = len(os.listdir("/proc/self/fd"))
+            for _ in range(20):
+                assert mgr2.acquire_lock() is False
+            assert len(os.listdir("/proc/self/fd")) == before
+        finally:
+            mgr1.release_lock()
+
     def test_lock_context_manager_raises_when_already_held(self, state_dir):
         """lock() context manager must raise RuntimeError when lock is already held."""
         mgr1 = StateManager(state_dir=state_dir)
