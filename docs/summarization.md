@@ -30,8 +30,10 @@ through. An empty list `backends = []` summarizes nothing.
 ### Upgrading from the `backend` key
 
 Older configs used a single `backend = "..."` key and an
-`[enrichment.summarization.gemini]` table. Both are now errors. Every command except
-`config-update` prints `Config error: ...` and exits 1 until you edit `config.toml`:
+`[enrichment.summarization.gemini]` table. Both are now errors. `config-update` and `auth mastodon` do not load the config.
+`auth linkedin` loads it before the OAuth flow, prints
+`Error: config could not be loaded: ...` and exits 2, with nothing written.
+Every other command prints `Config error: ...` and exits 1 until you edit `config.toml`:
 `backend` becomes the list `backends`, and the `gemini` table becomes `agy`.
 `config-update` only appends new keys as comments and does not remove old ones. An
 unattended cron run fails at config load until you make the edit.

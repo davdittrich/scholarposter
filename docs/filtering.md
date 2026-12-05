@@ -44,7 +44,7 @@ skip_content_types = ["sensitive", "reblog"]
 |-------|----------------|
 | `"sensitive"` | Toots the author has marked as sensitive content |
 | `"poll"` | Toots that contain a poll attachment |
-| `"media_only"` | Toots with media attachments but no text body |
+| `"media_only"` | Toots with media attachments whose text holds only URLs and hashtags |
 | `"reblog"` | Boosts of another account's post |
 | `"reply"` | Replies to another account's post (`in_reply_to_account_id` ≠ own account) |
 | `"self_thread_reply"` | Replies to the poster's own previous toot (thread continuations) |

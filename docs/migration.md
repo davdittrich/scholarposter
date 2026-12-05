@@ -56,7 +56,7 @@ If you set a custom `[audit] file`, the old lock was `<file name without extensi
 
 ## 4. Check your config
 
-Existing config files still load. Look at these keys:
+Existing config files load, except those with the keys in the last row. Look at these keys:
 
 | Key | What changed | What to do |
 |-----|--------------|------------|
@@ -64,7 +64,7 @@ Existing config files still load. Look at these keys:
 | `[discovery] limit` | A value above 100 loads as 100 and logs a warning. | Set a value from 1 to 100. |
 | `[discovery] modes` | `["all"]` runs all three modes. An unknown name makes `discover` exit 2. `run` still loads the config. | Fix typos. |
 | `audit.min_report_sample`, `discovery.sources` | Removed. They did nothing. | Delete the lines. They are ignored. |
-| `[enrichment.summarization] backend`, `[enrichment.summarization.gemini]` | Both are config errors. Every command except `config-update` prints `Config error: ...` and exits 1. | Rename to `backends` (a list) and `agy`. See [summarization.md](summarization.md#upgrading-from-the-backend-key). |
+| `[enrichment.summarization] backend`, `[enrichment.summarization.gemini]` | Both are config errors. Most commands print `Config error: ...` and exit 1; the exceptions are listed in the linked section. | Rename to `backends` (a list) and `agy`. See [summarization.md](summarization.md#upgrading-from-the-backend-key). |
 
 Run `scholarposter config-update --diff` to see the keys that your file lacks. See [configuration.md](configuration.md) for every key and default.
 
@@ -75,7 +75,7 @@ Read this list once. Each item names the doc that owns the details.
 **State and files**
 
 - `state.json` can hold a `mastodon` entry with one key, `refresh_warning_last_sent`: the date of the last revoked-token notice. `status` does not list it. `refresh_failure_count` in `state.json` did nothing and is gone. An old entry is harmless.
-- A corrupt `bibliography.json` (invalid JSON, or not a list) is moved to `bibliography.json.bak`. `bibliography` and `discover` then exit 1 and name the path. `run` and `retry` log `Bibliography not updated` and carry on. The original file is gone after the move, so the next command starts an empty bibliography. To recover, repair the `.bak` file (a JSON list), then rename it to `bibliography.json`. If a `.bak` file already exists, the move does not happen: the bad file stays in place, and those commands keep failing until you fix or remove one of the two files.
+- A corrupt `bibliography.json` (invalid JSON, or not a list) is moved to `bibliography.json.bak`. `bibliography` and `discover` then exit 1 and name the path. `run` and `retry` log `Bibliography not updated` and continue. The original file is gone after the move, so the next command starts an empty bibliography. To recover, repair the `.bak` file (a JSON list), then rename it to `bibliography.json`. If a `.bak` file already exists, the move does not happen: the bad file stays in place, and those commands keep failing until you fix or remove one of the two files.
 - `auth mastodon` keeps the comments and blank lines of `config.toml` and changes only the `[mastodon]` keys.
 - `auth linkedin` and `auth mastodon` print one `Error: ...` line and exit 2 on any unexpected error. With a busy lock, `auth linkedin` says that the token is saved but the state still reads `auth_expired`. See [auth-linkedin.md](auth-linkedin.md).
 
@@ -118,6 +118,8 @@ The new dependency is installed:
 0.15.3
 ```
 
+Your version can differ. Any version from 0.13 on is fine.
+
 The command list is the current one. It shows 11 commands and the `auth` group:
 
 ```bash
@@ -131,10 +133,12 @@ scholarposter config validate --config config.toml
 ```
 
 ```
-WARNING  | scholarposter.config - Config: discovery.limit = 500 is above 100 (OpenAlex page size); using 100
+2026-12-05 14:41:07.448 +01:00 | WARNING  | scholarposter.config:_clamp_limit:238 - Config: discovery.limit = 500 is above 100 (OpenAlex page size); using 100
 ...
   limit: 100
 ```
+
+The time stamp and the `:_clamp_limit:238` position vary. The text after the dash stays the same.
 
 An unknown discovery mode exits 2 before any network call:
 

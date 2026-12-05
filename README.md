@@ -312,7 +312,7 @@ after lines.
 `run` sends one failure notice per failed platform. It sends none when the same error
 repeats for the same toot, so a cron job does not repeat it every 30 minutes. `retry`
 sends no failure notice. Two other alerts go to the same backends, at most once a day
-each: a LinkedIn token that expires within 7 days, and a revoked Mastodon token.
+each: a LinkedIn token with 7 whole days or fewer left, and a revoked Mastodon token.
 Backends:
 
 ```toml
@@ -436,7 +436,7 @@ High-altitude index of the per-package contracts. Each linked file lists Interfa
 
 ### Subdirectories & System Boundaries
 
-- scholarposter: [./scholarposter/README.md](./scholarposter/README.md) - Typer CLI cross-poster. Local modules `__main__`, `cli`, `collector`, `config`, `models`, `state`, `filters`, `bibliography`, `env_writer`, `agy_client`, plus the subpackages `adapters`, `audit`, `auth`, `discovery`, `enrichment` and `notifications`. Only `enrichment` has a contract file.
+- scholarposter: [./scholarposter/README.md](./scholarposter/README.md) - Typer CLI cross-poster. Local modules `__main__`, `cli`, `collector`, `config`, `doi_norm`, `models`, `state`, `filters`, `bibliography`, `env_writer`, `agy_client`, plus the subpackages `adapters`, `audit`, `auth`, `discovery`, `enrichment` and `notifications`. Only `enrichment` has a contract file.
   - enrichment: [./scholarposter/enrichment/README.md](./scholarposter/enrichment/README.md) - `EnrichmentPipeline` and summarizer backends.
 
 ### Global Invariants

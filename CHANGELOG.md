@@ -7,11 +7,11 @@
 Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).
 
 *   **Log file location.** `[logging] file` now resolves against the config directory, not the working directory. Existing crontabs that redirect cron output to `<config dir>/scholarposter.log` must redirect to `scholarposter.cron.log` instead, or the cron output and the log share one file. Edit the crontab by hand (`crontab -e`); `install.sh` only fixes new installs. See "Migrating an existing crontab" in the README.
-*   **`agy` timeout.** `[agy] timeout_seconds` now applies to each `agy` call, not to a whole summary.
+*   **`agy` timeout.** `[enrichment.summarization.agy] timeout_seconds` now applies to each `agy` call, not to a whole summary.
 *   **One lock file.** `scholarposter.lock` now guards `sync-engagement` too. The `audit.lock` file is gone. Delete it by hand.
-*   **Corrupt `bibliography.json`.** A corrupt file now stops the commands that read it. The file is moved to `bibliography.json.bak`, or stays in place when a `.bak` file already exists, and the error says which. Fix or remove the `.bak` file, then run the command again.
+*   **Corrupt `bibliography.json`.** A file that is not valid JSON or not a JSON list moves to `bibliography.json.bak`. `bibliography` and `discover` then exit 1 and name the path. `run` and `retry` log `Bibliography not updated` and continue. The next command starts an empty bibliography. To keep the old entries, repair the `.bak` file and rename it to `bibliography.json`. When a `.bak` file exists already, nothing moves and the bad file stays: repair or remove one of the two files. See [docs/commands.md](docs/commands.md#bibliography).
 *   **`install.sh`.** The script no longer edits your shell rc file. It prints the `PATH` line for you to add.
-*   **`discovery.limit`.** A value above 100 now loads as 100 and logs a warning, so an old config still loads. `auth linkedin` and `auth mastodon` now print a short `Error: ...` line and exit 2 on any unexpected error.
+*   **`discovery.limit`.** A value above 100 now loads as 100 and logs a warning, so an old config still loads. Set a value from 1 to 100.
 *   **Removed settings.** `audit.min_report_sample`, `discovery.sources` and `refresh_failure_count` in `state.json` did nothing. Old config files with these keys still load.
 *   **`state.json` gains a `mastodon` entry.** It holds only `refresh_warning_last_sent`, the date of the last revoked-token notice. `status` does not list it.
 *   **`tomli_w` replaced by `tomlkit`.** `auth mastodon` now keeps the comments in `config.toml`. Re-run `install.sh` to install the new dependency.
@@ -23,7 +23,7 @@ Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).
 *   Install: `install.sh` copies the neutral packaged example, creates `config.toml` and `.env` with mode 0600, and leaves the shell rc alone.
 *   Install: `install.sh` now refuses a destination that is the source directory or lies inside it or contains it. Before, a destination on the source deleted the source when `rsync` was missing.
 *   DOIs compare case-insensitively everywhere. BibTeX keys no longer collide. The `doi` field is not escaped, except that unbalanced braces in a DOI become `%7B` and `%7D`; the `url` field is `https://doi.org/` plus the DOI.
-*   Bluesky: mentions and tags follow the atproto reference. A failure on a later chunk rolls back the earlier chunks. Text over 3000 bytes is refused.
+*   Bluesky: mentions and tags follow the atproto reference. A failure on a later chunk rolls back the earlier chunks. Every chunk stays within 300 graphemes and 3000 bytes; one word that is longer is cut.
 *   LinkedIn: a 401 now marks the token as expired and skips the post. Only 429 and connect errors retry, so a 5xx or a timeout no longer double-posts. A link post without a thumbnail goes out as text.
 *   Engagement: a synced post is re-synced for 7 days, a bad audit line is kept as it is, and calls to Bluesky pause 0.2 s.
 *   PDF links are opened once and closed.
@@ -40,6 +40,7 @@ Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).
 *   `status` shows the recent failures of a LinkedIn entry whose token is expired.
 *   `config-update` no longer appends a key again when its block sits behind another section's block.
 *   `auth mastodon` keeps the comments and blank lines of `config.toml` and changes only the `[mastodon]` keys.
+*   `auth linkedin` and `auth mastodon` print one `Error: ...` line (the OAuth message or the exception class name) and exit 2 on any unexpected error, with no traceback.
 *   `auth linkedin` with a busy run lock now says that the token is saved and the state still says `auth_expired`, and names the command to run again. A busy lock no longer leaks a file descriptor.
 *   `discover`: `discovery.modes = ["all"]` now runs the three modes, like `--mode all`. An unknown name in `--mode` or `discovery.modes` exits 2 and names the value (a `--mode` typo exited 1 before). The config still loads with an unknown mode, so `run` is not affected.
 *   `discover`: without `--limit` the command uses `discovery.limit` (it capped at 10 before).
@@ -54,7 +55,7 @@ Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).
 
 *   The last-processed toot ID moves only on a real outcome. `--dry-run` leaves state untouched, `retry` of an older toot no longer lowers it, and a skipped result (missing credentials, Bluesky login failure, expired LinkedIn token) leaves it so the next run tries the toot again. `run` skips a backlog of filtered toots in one run. `retry` now also writes the audit record and the bibliography entry. A bibliography error is logged and no longer aborts the run.
 *   The summarizer reads the whole document: it splits long texts into chunks, summarizes each chunk and reduces the results. The 50,000-byte input cut and the 20-page PDF limit are gone. The HTML cap is 50 MB and the PDF download cap is 500 MB. `extractive` still reads at most 1 MB.
-*   `agy` receives its prompt and text on stdin as stream-json, so the text no longer shows in the process list, and token counts are real.
+*   `agy` receives its prompt and text on stdin as stream-json, so the text no longer shows in the process list. Token counts come from `agy` when it reports them, else an estimate flagged `llm_usage_is_estimated`.
 *   A summary over `max_chars` ends at a word boundary with `…`.
 *   A backend that is down (connection error, missing CLI, or a timeout on a single call) is skipped for the rest of a run.
 *   Web pages keep their headings: the page text is Markdown.

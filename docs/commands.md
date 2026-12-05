@@ -23,7 +23,7 @@ This table is the one owner of the exit codes. A Click usage error (for example 
 | `audit` | Done, including no matching record | Missing or invalid config; audit disabled | Invalid `--since` or `--until` |
 | `sync-engagement` | Done with no errors | Missing or invalid config; audit disabled; busy lock; Bluesky credentials missing or login failed; one or more records failed | |
 | `set-watermark` | Done, or you declined the prompt | Missing or invalid config; busy lock; Mastodon error with `--date` | Not exactly one of `--toot-id`, `--toot-url`, `--date`; invalid platform, URL or date |
-| `auth linkedin`, `auth mastodon` | Authorized, or you declined the overwrite prompt of `auth mastodon` | | Any error, with one `Error: ...` line, including a missing or invalid config for `auth linkedin` |
+| `auth linkedin`, `auth mastodon` | Authorized, or you declined the overwrite prompt of `auth mastodon` | | Any error. An unexpected error prints one `Error: ...` line. Other errors print their own message, for example a missing client ID, a missing instance URL, an `http://` instance or a failed token exchange. `auth linkedin` also exits 2 for a missing or invalid config |
 
 ---
 
@@ -131,9 +131,9 @@ scholarposter set-watermark --date 2026-01-15 --dry-run
 scholarposter set-watermark --toot-id 113456789012345678 --yes
 ```
 
-When `--date` finds no toot before the given date (e.g. the account had no toots that early, or
-the date is in the future), the command sets the ID to `None`, which removes the `last_toot_id` key from `state.json`. The next `run`
-fetches from the beginning of the timeline. The `--date` mode pages up to 20,000 toots (500 pages
+When `--date` finds no toot before the given date (for example, the account had no toots that early),
+the command sets the ID to `None`, which removes the `last_toot_id` key from `state.json`. The next `run`
+fetches from the beginning of the timeline. A date in the future sets the watermark to the newest toot, so the next `run` skips the whole backlog. The `--date` mode pages up to 20,000 toots (500 pages
 of 40) before giving up.
 
 ### `status`
@@ -153,7 +153,7 @@ immediately after the per-platform line, listing the last 10 failures with times
 and error message (truncated to 120 characters). Failure history accumulates across runs (capped
 at 20 entries) and is cleared automatically on the next successful post.
 
-For LinkedIn, `status` also shows the access token expiry date (`token_expires_in=Nd`). When fewer than 7 days remain, a `(WARNING: expiring soon)` notice is appended. Re-authorize with `scholarposter auth linkedin`.
+For LinkedIn, `status` also shows the access token expiry date (`token_expires_in=Nd`). When 7 whole days or fewer remain, a `(WARNING: expiring soon)` notice is appended. Re-authorize with `scholarposter auth linkedin`.
 
 ### `scholarposter auth linkedin`
 
@@ -249,7 +249,7 @@ Each entry in `bibliography.json` contains:
 Entries are deduplicated by DOI, ignoring case and any `doi.org` prefix. When the same paper is shared to multiple platforms, the `platforms` list is merged in first-seen order.
 
 If `bibliography.json` is not valid JSON or not a list, scholarposter moves it to
-`bibliography.json.bak` and raises an error that says so and names the path. `bibliography` and `discover` exit 1; `run` and `retry` log `Bibliography not updated` and carry on. After the move, `bibliography.json` no longer exists, so the next command starts an empty bibliography. To recover the entries, repair the `.bak` file (a JSON list) and rename it to `bibliography.json`. If a `.bak` file already exists, scholarposter keeps it and leaves the bad file in place, and the error says so (`original left in place at <path>; <path>.bak already exists`): remove or repair one of the two files.
+`bibliography.json.bak` and raises an error that says so and names the path. `bibliography` and `discover` exit 1; `run` and `retry` log `Bibliography not updated` and continue. After the move, `bibliography.json` no longer exists, so the next command starts an empty bibliography. To recover the entries, repair the `.bak` file (a JSON list) and rename it to `bibliography.json`. If a `.bak` file already exists, scholarposter keeps it and leaves the bad file in place, and the error says so (`original left in place at <path>; <path>.bak already exists`): remove or repair one of the two files.
 
 ### `enrich`
 
