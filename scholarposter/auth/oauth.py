@@ -4,14 +4,15 @@ from __future__ import annotations
 import httpx
 from loguru import logger
 
+from scholarposter.auth.callback import OAuthError
+
 
 _TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken"
 _USERINFO_URL = "https://api.linkedin.com/v2/userinfo"
 
 
-class OAuthHardError(Exception):
+class OAuthHardError(OAuthError):
     """Non-recoverable OAuth error (401, invalid_grant). Triggers auth_expired."""
-    pass
 
 
 def exchange_code(

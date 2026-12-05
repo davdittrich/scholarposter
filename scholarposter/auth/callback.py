@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Optional, cast
 from urllib.parse import urlparse, parse_qs
@@ -30,6 +31,9 @@ class _CallbackHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         server = cast(_OAuthHTTPServer, self.server)
         parsed = urlparse(self.path)
+        if parsed.path != "/callback":
+            self.send_error(404)  # favicon and other probes must not end the wait
+            return
         params = parse_qs(parsed.query)
 
         # Store result on the server instance
@@ -64,7 +68,7 @@ def is_headless() -> bool:
     )
 
 
-def wait_for_callback_desktop(port: int, expected_state: Optional[str] = None, timeout: float = 120.0) -> str:
+def wait_for_callback_desktop(port: int, expected_state: str, timeout: float = 120.0) -> str:
     """Start HTTP server on 127.0.0.1:{port}, wait for OAuth callback, return authorization code.
 
     Raises OAuthError on timeout, denied, invalid state, or port conflict.
@@ -81,25 +85,25 @@ def wait_for_callback_desktop(port: int, expected_state: Optional[str] = None, t
 
     print(f"Waiting for authorization callback on http://localhost:{port}/callback ({int(timeout)}s timeout)...")
 
-    thread = threading.Thread(target=server.handle_request, daemon=True)
-    thread.start()
-
-    server._event.wait(timeout=timeout)
+    deadline = time.monotonic() + timeout
+    while not server._event.is_set() and (remaining := deadline - time.monotonic()) > 0:
+        server.timeout = remaining
+        server.handle_request()
     server.server_close()
 
     if server._oauth_error:
         raise OAuthError(server._oauth_error)
 
     if not server._oauth_code:
-        raise OAuthError("Authorization timed out. Run `scholarposter auth linkedin` to try again.")
+        raise OAuthError("Authorization timed out. Run the auth command again.")
 
-    if expected_state is not None and server._oauth_state != expected_state:
+    if server._oauth_state != expected_state:
         raise OAuthError("Invalid state parameter in callback. Possible CSRF attack. Try again.")
 
     return server._oauth_code
 
 
-def wait_for_callback_headless(expected_state: Optional[str] = None) -> str:
+def wait_for_callback_headless(expected_state: str) -> str:
     """Prompt user to paste callback URL, extract code, validate state.
 
     Raises OAuthError on malformed input or state mismatch.
@@ -128,7 +132,7 @@ def wait_for_callback_headless(expected_state: Optional[str] = None) -> str:
             "Expected format: http://localhost:8080/callback?code=...&state=..."
         )
 
-    if expected_state is not None and state_list[0] != expected_state:
+    if state_list[0] != expected_state:
         raise OAuthError("Invalid state parameter. Possible CSRF attack. Try again.")
 
     return code_list[0]

@@ -15,6 +15,7 @@ The command:
 - Prompts for your instance URL (or reads `MASTODON_INSTANCE` from `.env`)
 - Registers a "scholarposter" app with your instance
 - Opens your browser to the Mastodon authorization page
+- Sends a random `state` value and rejects a callback with another one
 - Captures the authorization code and exchanges it for an access token
 - Saves the token to `pytooter_usercred.secret` and updates `config.toml`
 
@@ -41,7 +42,8 @@ There is no automatic token re-creation — the OAuth flow requires browser inte
 |---------|-----|
 | `Mastodon token revoked` | Re-run `scholarposter auth mastodon` |
 | `Could not reach {instance}` | Check the URL — must be HTTPS |
-| `Authorization timed out` | Try again; click "Authorize" within 120 seconds |
+| `Authorization timed out. Run the auth command again.` | Click "Authorize" within 120 seconds |
+| `Invalid state parameter` | The callback did not match this run (possible CSRF). Run the command again |
 | `Token exchange failed` | The authorization code may have expired — try again |
 
 ---
