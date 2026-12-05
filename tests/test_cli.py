@@ -1376,3 +1376,48 @@ class TestLinkedInAuthExpiredAndRetry:
             _, _, mock_dispatch = _invoke(tmp_path, ["run"], [_raw_toot(6)], failed)
         assert mock_dispatch.call_count == 1
         sleep.assert_not_called()
+
+
+class TestRetryableFailureKeepsWatermark:
+    """mastodon-2a7.14: a retryable FAILED (no post exists) retries next run; a permanent FAILED moves on."""
+
+    def test_retryable_failure_after_retries_keeps_last_toot_id(self, tmp_path):
+        _write_state(tmp_path, 5)
+        transient = PostResult(platform="bluesky", status=PostStatus.FAILED, error="HTTP 429", retryable=True)
+        with patch("scholarposter.cli.time.sleep"):
+            _, st, _ = _invoke(tmp_path, ["run"], [_raw_toot(6)], transient)
+        assert st["last_toot_id"] == 5
+        assert st["last_error"] == "HTTP 429"
+
+    def test_non_retryable_failure_advances_last_toot_id(self, tmp_path):
+        _write_state(tmp_path, 5)
+        failed = PostResult(platform="bluesky", status=PostStatus.FAILED, error="HTTP 503")
+        _, st, _ = _invoke(tmp_path, ["run"], [_raw_toot(6)], failed)
+        assert st["last_toot_id"] == 6
+
+
+class TestNotifyOnlyOnNewFailure:
+    """mastodon-2a7.17: the same failure for the same toot notifies once, not on every cron run."""
+
+    def _runs(self, tmp_path, *runs):
+        """Each run is (toot id, result); returns the notifier mock."""
+        _write_state(tmp_path, 5)
+        notifier = MagicMock()
+        with patch("scholarposter.cli._build_notifiers", return_value=[notifier]):
+            for toot_id, result in runs:
+                _invoke(tmp_path, ["run"], [_raw_toot(toot_id)], result)
+        return notifier
+
+    def test_same_failure_twice_notifies_once(self, tmp_path):
+        skipped = PostResult(platform="bluesky", status=PostStatus.SKIPPED, error="BLUESKY_EMAIL missing")
+        assert self._runs(tmp_path, (6, skipped), (6, skipped)).notify.call_count == 1
+
+    def test_changed_error_notifies_again(self, tmp_path):
+        a = PostResult(platform="bluesky", status=PostStatus.SKIPPED, error="BLUESKY_EMAIL missing")
+        b = PostResult(platform="bluesky", status=PostStatus.SKIPPED, error="login rejected")
+        assert self._runs(tmp_path, (6, a), (6, b)).notify.call_count == 2
+
+    def test_same_error_on_a_new_toot_notifies_again(self, tmp_path):
+        skipped = PostResult(platform="bluesky", status=PostStatus.SKIPPED, error="BLUESKY_EMAIL missing")
+        # SKIPPED keeps the watermark, so toot 7 is the oldest unprocessed one only after toot 6 is gone from the feed.
+        assert self._runs(tmp_path, (6, skipped), (7, skipped)).notify.call_count == 2

@@ -61,6 +61,8 @@ class LinkedInAdapter(BaseAdapter):
                 if img_bytes:
                     image_urn = self._upload_image(img_bytes)
             except Exception as e:
+                if expired := self._upload_401(e):
+                    return expired
                 logger.warning(f"LinkedIn image upload failed: {e}")
 
         # LinkedIn requires an article thumbnail: without one the post goes out text-only.
@@ -81,6 +83,8 @@ class LinkedInAdapter(BaseAdapter):
                 try:
                     article_thumbnail_urn = self._upload_image(_best.thumbnail_bytes)
                 except (httpx.HTTPError, ValueError) as e:
+                    if expired := self._upload_401(e):
+                        return expired
                     return PostResult(
                         platform=self.platform_name,
                         status=PostStatus.FAILED,
@@ -113,12 +117,7 @@ class LinkedInAdapter(BaseAdapter):
             )
 
         if resp.status_code == 401:
-            return PostResult(
-                platform=self.platform_name,
-                status=PostStatus.SKIPPED,
-                error="LinkedIn token rejected (HTTP 401). Run: scholarposter auth linkedin",
-                auth_expired=True,
-            )
+            return self._auth_expired_result()
         if resp.status_code not in (200, 201):
             return PostResult(
                 platform=self.platform_name,
@@ -134,6 +133,20 @@ class LinkedInAdapter(BaseAdapter):
             status=PostStatus.POSTED,
             post_url=post_url,
         )
+
+    def _auth_expired_result(self) -> PostResult:
+        return PostResult(
+            platform=self.platform_name,
+            status=PostStatus.SKIPPED,
+            error="LinkedIn token rejected (HTTP 401). Run: scholarposter auth linkedin",
+            auth_expired=True,
+        )
+
+    def _upload_401(self, e: Exception) -> Optional[PostResult]:
+        """The auth-expired result when an upload step failed with HTTP 401, else None."""
+        if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 401:
+            return self._auth_expired_result()
+        return None
 
     def _upload_image(self, img_bytes: bytes) -> Optional[str]:
         """Register and upload an image, return the image URN."""
