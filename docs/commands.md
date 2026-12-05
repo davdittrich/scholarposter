@@ -62,9 +62,11 @@ scholarposter sync-engagement [--dry-run] [--force]
 |------|---------|-------------|
 | `--config` | `config.toml` | Path to config file |
 | `--dry-run` | off | Print planned updates without writing |
-| `--force` | off | Re-sync records that already have engagement data |
+| `--force` | off | Re-sync every record, also posts older than 7 days that already have engagement data |
 
 **Prerequisite:** `[audit] enabled = true` must be set in `config.toml`. The command exits with an error if audit logging is disabled.
+
+A post is re-synced on every run for 7 days after its audit timestamp, so late likes are counted. After that, a post that has `engagement_synced_at` is skipped unless `--force` is set. The command waits 0.2 s between Bluesky calls. A line of `audit.jsonl` that is not a JSON object is counted as skipped and written back unchanged.
 
 Only Bluesky records are synced. LinkedIn records are skipped. Bluesky records with handle-based post URLs are resolved to DIDs automatically. Records where resolution fails are counted as skipped. Requires `BLUESKY_EMAIL` and `BLUESKY_PASSWORD` in `.env`. Prints `Synced engagement for N posts (M skipped, K errors).`
 
