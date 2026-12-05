@@ -7,7 +7,7 @@ import grapheme
 from datetime import datetime, date
 from enum import Enum
 from typing import Literal, Optional
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, computed_field, model_validator
 
 _URL_STRIP_RE = re.compile(r'https?://[^\s]+')
 _TAG_STRIP_RE = re.compile(r'#\S+')
@@ -100,6 +100,7 @@ class LinkEnrichment(BaseModel):
     llm_cost_is_estimated: bool = False
     llm_usage_is_estimated: bool = False
 
+    @computed_field
     @property
     def enrichment_rank(self) -> int:
         """Rank by enrichment level. Higher = more enriched."""
@@ -111,6 +112,7 @@ class LinkEnrichment(BaseModel):
             return 2
         return 1
 
+    @computed_field
     @property
     def card_description(self) -> str:
         """Three-tiered card description: DOI > file/webpage > empty."""
@@ -123,6 +125,7 @@ class LinkEnrichment(BaseModel):
             return sanitize_card_text(self.summary or self.description or "", _CARD_DESC_MAX_CHARS)
         return sanitize_card_text(self.description or self.summary or "", _CARD_DESC_MAX_CHARS)
 
+    @computed_field
     @property
     def card_title(self) -> str:
         """Crossref title > OG/extracted title > empty."""

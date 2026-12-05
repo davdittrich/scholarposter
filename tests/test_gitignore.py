@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def _ignored(path: str) -> bool:
     # --no-index: judge the rules alone, even for a tracked path
     r = subprocess.run(
-        ["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT, capture_output=True
+        ["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT, capture_output=True, timeout=30
     )
     assert r.returncode in (0, 1), r.stderr
     return r.returncode == 0

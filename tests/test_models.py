@@ -240,6 +240,18 @@ class TestEnrichmentRank:
         assert link.enrichment_rank == 1
 
 
+def test_link_enrichment_dump_has_card_fields():
+    """`enrich --json` dumps the model; docs/commands.md promises these three keys."""
+    link = LinkEnrichment(
+        original_url="https://doi.org/10.1000/x", doi="10.1000/x", crossref_title="Crossref Title",
+        crossref_abstract="Abstract text",
+    )
+    dumped = link.model_dump(mode="json")
+    assert dumped["enrichment_rank"] == 4
+    assert dumped["card_title"] == "Crossref Title"
+    assert dumped["card_description"] == "Abstract text"
+
+
 class TestUnifiedPost:
     def test_minimal(self):
         post = UnifiedPost(
