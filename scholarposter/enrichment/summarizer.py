@@ -59,6 +59,11 @@ def _fail(backend: str, reason: str) -> None:
     logger.warning("Summarizer: {} failed: {}", backend, reason)
 
 
+def _backend_down(exc: httpx.TransportError) -> BackendDown:
+    """Map a transport error to BackendDown. The one owner of which errors count as down."""
+    return BackendDown(type(exc).__name__, timeout=isinstance(exc, httpx.TimeoutException))
+
+
 def _blen(text: str) -> int:
     return len(text.encode("utf-8"))
 
@@ -324,7 +329,7 @@ def summarize_lemonade(
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"].strip()
     except httpx.TransportError as exc:
-        raise BackendDown(type(exc).__name__, timeout=isinstance(exc, httpx.TimeoutException)) from exc
+        raise _backend_down(exc) from exc
     except Exception as exc:
         _fail("lemonade", type(exc).__name__)
         return None
@@ -363,7 +368,7 @@ def summarize_ollama(
         response.raise_for_status()
         content = response.json()["response"]
     except httpx.TransportError as exc:
-        raise BackendDown(type(exc).__name__, timeout=isinstance(exc, httpx.TimeoutException)) from exc
+        raise _backend_down(exc) from exc
     except Exception as exc:
         _fail("ollama", type(exc).__name__)
         return None
