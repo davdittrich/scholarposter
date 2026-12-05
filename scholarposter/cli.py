@@ -199,7 +199,9 @@ def run(
     except Exception as e:
         _exit_on_config_error(e)
     log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
-    setup_logging(level=log_level, log_file=cfg.logging.file if not dry_run else None)
+    # Resolve against the config directory like the state files; an absolute path stays absolute.
+    log_file = None if dry_run or not cfg.logging.file else str(config.parent.resolve() / cfg.logging.file)
+    setup_logging(level=log_level, log_file=log_file)
 
     _check_env_permissions(cfg)
 

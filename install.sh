@@ -161,7 +161,7 @@ Next steps:
        scholarposter run --config $DEST_DIR/config.toml --dry-run
 
   6. Add to cron (crontab -e):
-       */30 * * * * $SYMLINK_DIR/scholarposter run --config $DEST_DIR/config.toml >> $DEST_DIR/scholarposter.log 2>&1
+       */30 * * * * $SYMLINK_DIR/scholarposter run --config $DEST_DIR/config.toml >> $DEST_DIR/scholarposter.cron.log 2>&1
 
 To upgrade: re-run this script with the same DEST_DIR.
 EOF
