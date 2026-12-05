@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 import httpx
 from loguru import logger
 
-from scholarposter.adapters.base import BaseAdapter
+from scholarposter.adapters.base import BaseAdapter, is_transient
 from scholarposter.config import MediaConfig
 from scholarposter.enrichment.media import download_media, generate_card_thumbnail
 from scholarposter.models import PostResult, PostStatus, UnifiedPost
@@ -107,7 +107,7 @@ class LinkedInAdapter(BaseAdapter):
                 platform=self.platform_name,
                 status=PostStatus.FAILED,
                 error=str(e),
-                retryable=isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)),
+                retryable=is_transient(e),
             )
         except Exception as e:
             return PostResult(

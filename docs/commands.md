@@ -29,9 +29,9 @@ Behavior:
 - On success: saves metadata to `bibliography.json` for DOI-enriched posts
 - On failure: sends notification, records error in state. A failure that matches the stored `last_error` for the same toot and platform sends no new notice, so a cron job does not repeat it every run. A changed error or a new toot sends again.
 - The last-processed ID moves only forward and only after a real outcome: a post (success or permanent failure), or a page where every toot is filtered. A skipped result (missing credentials, Bluesky login failure, expired LinkedIn token) and a retryable failure that still fails after the retries (HTTP 429, connection error) record the error but leave the ID, so the next run tries the same toot again. `--dry-run` never writes state.
-- Retries transient errors up to 2 times with backoff (1 s, 2 s); `run` and `retry` share one loop. LinkedIn retries only HTTP 429 and connection failures, never a 5xx or a read timeout, because the post may already exist.
+- Retries transient errors up to 2 times with backoff (1 s, 2 s); `run` and `retry` share one loop. Both platforms retry only HTTP 429 and connection failures, never a 5xx or a read timeout, because the post may already exist. Bluesky retries only before the first chunk exists.
 - A LinkedIn HTTP 401 (on the post or on an image or thumbnail upload) is a skipped result that sets `auth_status` to `auth_expired` in state (shown by `status`); later runs skip LinkedIn until you re-run `scholarposter auth linkedin`.
-- If a multi-chunk Bluesky thread fails mid-way, scholarposter deletes already-posted chunks before returning the failure. The post is marked failed in state and retried on the next run.
+- If a multi-chunk Bluesky thread fails mid-way, scholarposter deletes already-posted chunks before returning the failure. The failure is permanent: the last-processed ID moves on and the next run does not repeat the toot. Re-post it with `scholarposter retry --platform bluesky --toot-id <id>`.
 - Appends ⚗️ to Bluesky posts when room permits (omitted if the final chunk fills the 300-grapheme limit), hyperlinked to the scholarposter GitHub repository.
 
 ### `retry`
@@ -304,7 +304,7 @@ The default tabular output shows: timestamp, toot ID, platform, status, DOI, LLM
 
 #### Audit record schema
 
-Each line in `audit.jsonl` is a JSON object with exactly 17 fields:
+Each line in `audit.jsonl` is a JSON object with exactly 22 fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -315,13 +315,18 @@ Each line in `audit.jsonl` is a JSON object with exactly 17 fields:
 | `enrichment_path` | list[string] | Enrichment stages applied to the first link |
 | `pdf_stage_skipped` | bool | `true` when stage 2.5 skipped the PDF download (Crossref abstract was sufficient) |
 | `llm_backend_used` | string or null | Summarization backend used (`"agy"`, `"lemonade"`, `"ollama"`, `"extractive"`; older rows can show `"gemini"`); null when the toot had no link |
+| `llm_tokens` | int or null | Tokens of the summarization call, reported by the backend or estimated (see `llm_usage_is_estimated`); null when the toot had no link or the backend gave none |
+| `llm_cost_usd` | float or null | Cost of the summarization call in USD; null when the toot had no link or the backend reports no cost (`agy` never does) |
+| `llm_cost_currency` | string or null | Currency code the backend reported with the cost; null when it reported none |
+| `llm_usage_is_estimated` | bool | `true` when `llm_tokens` is an estimate, not a backend count |
+| `llm_cost_is_estimated` | bool | `true` when `llm_cost_usd` is an estimate |
 | `abstract_chars` | int or null | Character count of the Crossref abstract, when available |
 | `summary_chars` | int or null | Character count of the generated summary, when available |
 | `doi` | string or null | DOI of the first link, when resolved |
-| `link_type` | string or null | `"doi"`, `"pdf"`, or `"web"`; null when no link |
+| `link_type` | string or null | `"file"` or `"webpage"`; null when no link |
 | `post_url` | string or null | URL of the created post on the target platform |
 | `bluesky_likes` | int or null | Like count; null until `sync-engagement` runs |
 | `bluesky_reposts` | int or null | Repost count; null until `sync-engagement` runs |
 | `engagement_synced_at` | ISO 8601 or null | Last sync timestamp; null until `sync-engagement` runs |
 | `hashtags` | list[string] | Hashtags present in the toot |
-| `chunk_count` | int or null | Bluesky chunks posted (null for LinkedIn) |
+| `chunk_count` | int | Bluesky chunk count; 1 for LinkedIn and for results without a post |

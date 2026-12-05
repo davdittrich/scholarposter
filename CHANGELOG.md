@@ -22,6 +22,7 @@
 *   LinkedIn: a 401 now marks the token as expired and skips the post. Only 429 and connect errors retry, so a 5xx or a timeout no longer double-posts. A link post without a thumbnail goes out as text.
 *   Engagement: a synced post is re-synced for 7 days, a bad audit line is kept as it is, and calls to Bluesky pause 0.2 s.
 *   PDF links are opened once and closed.
+*   Bluesky: a connect error or HTTP 429 before the first chunk now retries (up to 2 times). A later failure, a 5xx or a read timeout does not, so a thread is never posted twice. A mid-thread failure is permanent (`retry` re-posts it); `docs/commands.md` said the next run repeats it.
 *   A `LINKEDIN_TOKEN_EXPIRES_AT` or toot `created_at` without a time zone counts as UTC and no longer crashes `run` or `status`.
 *   `.gitignore` no longer hides `scholarposter/config.py`. It ignores `discovery_cache.json` and `*.json.lock`.
 

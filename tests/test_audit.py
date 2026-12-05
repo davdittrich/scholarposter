@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -265,6 +266,35 @@ class TestBuildAuditRecord:
         result = PostResult(platform="bluesky", status=PostStatus.FAILED, error="boom")
         record = build_audit_record("1", "bluesky", post, result, dry_run=False)
         assert record["post_url"] is None
+
+
+# ─── docs/commands.md schema table ────────────────────────────────────────────
+
+def _documented_schema() -> tuple[int, dict[str, str]]:
+    """(N from "exactly N fields", {field: description}) of the `Audit record schema` section."""
+    lines = (Path(__file__).resolve().parent.parent / "docs" / "commands.md").read_text().splitlines()
+    section = lines[lines.index("#### Audit record schema") + 1:]
+    count = int(re.search(r"exactly (\d+) fields", "\n".join(section)).group(1))
+    rows = {}
+    for line in section:
+        if m := re.match(r"\| `(\w+)` \|[^|]*\|(.*)\|\s*$", line):
+            rows[m.group(1)] = m.group(2)
+    return count, rows
+
+
+class TestAuditSchemaDoc:
+    def test_audit_schema_doc_parity(self):
+        record = build_audit_record(
+            "1", "bluesky", _make_post(links=[_make_link(doi="10.1/x")]),
+            PostResult(platform="bluesky", status=PostStatus.POSTED), dry_run=False,
+        )
+        count, rows = _documented_schema()
+        assert set(rows) == set(record)
+        assert count == len(record)
+
+    def test_audit_link_type_doc_parity(self):
+        _, rows = _documented_schema()
+        assert set(re.findall(r'"(\w+)"', rows["link_type"])) == {t.value for t in LinkType}
 
 
 # ─── StateManager.append_audit ────────────────────────────────────────────────
