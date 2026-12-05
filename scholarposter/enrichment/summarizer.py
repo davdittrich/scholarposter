@@ -60,7 +60,7 @@ def _fail(backend: str, reason: str) -> None:
 
 
 def _backend_down(exc: httpx.TransportError) -> BackendDown:
-    """Map a transport error to BackendDown. The one owner of which errors count as down."""
+    """Map a transport error to BackendDown. The one owner of the reason text and the timeout flag."""
     return BackendDown(type(exc).__name__, timeout=isinstance(exc, httpx.TimeoutException))
 
 
