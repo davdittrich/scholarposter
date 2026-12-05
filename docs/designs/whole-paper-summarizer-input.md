@@ -87,7 +87,7 @@ One function owns the method: `_summarize_long(text, call, max_bytes, prompt)`. 
 *   `extract_pdf_text(pdf_bytes, max_pages)` takes `Optional[int] = None`. `None` reads all pages (the `min(max_pages, page_count)` line gets an explicit `None` branch). `_enrich_pdf` stops passing `max_pages=20`.
 *   `extract_body_text` asks `trafilatura` for `output_format="markdown"`, so headings survive. Its only caller is `pipeline.py` (`_enrich_html`); `body_text` is not written to the CLI dump.
 *   `_MAX_HTML_BYTES` rises from 5,000,000 to 50,000,000 bytes.
-*   The PDF download limit rises from 50,000,000 to 500,000,000 bytes. `download_media` keeps its 50,000,000-byte default, because `_enrich_html` and both adapters use it for images. `_enrich_pdf` passes `max_bytes=500_000_000`.
+*   The PDF download limit rises from 50,000,000 to 500,000,000 bytes. `download_media` keeps its 50,000,000-byte default, because `_enrich_html` and both adapters use it for images. `_enrich_pdf` passes `max_bytes=_MAX_PDF_BYTES` (500,000,000).
 *   The `timeout=30` stays. `httpx` applies it to each connect, read and write step, not to the whole download, so a download of any size succeeds while bytes keep arriving.
 *   The limits cap the body size, not memory: `download_media` reads the whole body before it checks the size, and the `Content-Length` check is skipped when the header is absent. A server that sends an endless body without `Content-Length` is not stopped by the cap.
 
@@ -229,7 +229,7 @@ Each slice is one commit, written test first: the failing test, then the code. E
 
 ### Slice 4: Input caps
 
-*   **Files:** `pdf.py`, `pipeline.py` (`max_pages` no longer passed; `_MAX_HTML_BYTES = 50_000_000`; `_enrich_pdf` passes `max_bytes=500_000_000`), `tests/test_enrichment_pdf.py`, `tests/test_enrichment_pipeline.py`.
+*   **Files:** `pdf.py`, `pipeline.py` (`max_pages` no longer passed; `_MAX_HTML_BYTES = 50_000_000`; `_MAX_PDF_BYTES = 500_000_000`, which `_enrich_pdf` passes as `max_bytes`), `tests/test_enrichment_pdf.py`, `tests/test_enrichment_pipeline.py`.
 *   **Cases:**
     *   A generated 25-page PDF with the text `MARKER25` on page 25: `extract_pdf_text(pdf)` contains it; `extract_pdf_text(pdf, max_pages=20)` does not.
     *   `_MAX_HTML_BYTES == 50_000_000`. A 6,000,000-byte HTML body reaches `extract_body_text` whole and no truncation WARNING is logged.

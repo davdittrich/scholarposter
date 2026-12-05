@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import time as _time
 from math import sqrt
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, assert_never
 
 import httpx
 from loguru import logger
@@ -65,10 +65,11 @@ def _backend_down(exc: httpx.TransportError) -> BackendDown:
 
 
 def _blen(text: str) -> int:
+    """Return the length of text in UTF-8 bytes."""
     return len(text.encode("utf-8"))
 
 
-def _fit(piece: str, max_bytes: int, levels: tuple) -> list[str]:
+def _fit(piece: str, max_bytes: int, levels: tuple[re.Pattern[str], ...]) -> list[str]:
     """Break piece into parts of at most max_bytes: split at the first level, recurse, else cut by bytes."""
     piece = piece.strip()
     if not piece:
@@ -139,7 +140,7 @@ def _summarize_long(
         while joined is not None and _blen(joined) > max_bytes:
             shorter = _map(_split(joined, max_bytes), call, _REDUCE_PROMPT)
             if shorter is not None and _blen(shorter) >= _blen(joined):
-                _fail("reduce", f"summaries did not shrink ({_blen(shorter)} bytes)")
+                logger.warning("Summarizer: reduce round did not shrink ({} bytes)", _blen(shorter))
                 return None
             joined = shorter
         return None if joined is None else call(joined, prompt)
@@ -500,7 +501,7 @@ def summarize(
                             ctx_size=config.lemonade.ctx_size,
                             load_timeout=config.lemonade.load_timeout_seconds,
                         )
-                else:
+                elif b == "ollama":
                     max_bytes = config.ollama.num_ctx - prompt_bytes
 
                     def call(t: str, p: str) -> Optional[str]:
@@ -513,6 +514,8 @@ def summarize(
                             num_ctx=config.ollama.num_ctx,
                             think_off=config.ollama.think_off,
                         )
+                else:
+                    assert_never(b)
                 if max_bytes <= 0:
                     raise BackendDown("context size too small for the prompt")
                 result = _summarize_long(text, call, max_bytes, prompt)

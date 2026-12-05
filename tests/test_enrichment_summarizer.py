@@ -280,6 +280,18 @@ class TestBackendsList:
         assert calls == self.ALL
         assert out == (None, None, None)
 
+    def test_an_unknown_backend_name_fails_loudly_and_calls_no_backend(self) -> None:
+        calls: list = []
+        with pytest.raises(AssertionError):
+            with (
+                patch("scholarposter.enrichment.summarizer.summarize_lemonade", side_effect=lambda *a, **k: calls.append("lemonade")),
+                patch("scholarposter.enrichment.summarizer.summarize_ollama", side_effect=lambda *a, **k: calls.append("ollama")),
+                patch("scholarposter.enrichment.summarizer.summarize_via_agy", side_effect=lambda *a, **k: calls.append("agy")),
+                patch("scholarposter.enrichment.summarizer.summarize_extractive", side_effect=lambda *a, **k: calls.append("extractive")),
+            ):
+                summarize("text", backends=["bogus"], max_chars=500, prompt="Sum:", config=SummarizationConfig())
+        assert calls == []
+
     def test_first_answer_stops_the_walk(self) -> None:
         out, calls = self._run(self.ALL, {"ollama": "local summary"})
         assert calls == ["lemonade", "ollama"]

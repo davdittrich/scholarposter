@@ -18,6 +18,7 @@ from scholarposter.models import LinkEnrichment, LinkType, UnifiedPost
 from scholarposter.state import StateManager
 
 _MAX_HTML_BYTES = 50_000_000
+_MAX_PDF_BYTES = 500_000_000
 _PROGRESSIVE_MIN_ABSTRACT_CHARS = 20
 
 
@@ -269,7 +270,7 @@ class EnrichmentPipeline:
     def _enrich_pdf(self, link: LinkEnrichment, url: str) -> LinkEnrichment:
         """Download PDF and extract metadata + text."""
         try:
-            pdf_bytes = download_media(url, timeout=30, max_bytes=500_000_000)
+            pdf_bytes = download_media(url, timeout=30, max_bytes=_MAX_PDF_BYTES)
             if not pdf_bytes:
                 return link
         except Exception as e:
