@@ -6,7 +6,7 @@
 ## Local Interface & Invariants
 - [cli.py:app] - `typer.Typer`; mounts [auth/cli.py:auth_app] as `auth`. Commands: `run`, `status`, `retry`, `config`, `config-update`, `bibliography`, `enrich`, `discover`, `audit`, `sync-engagement`, `set-watermark` [cli.py].
 - [collector.py:MastodonCollector] - `fetch_unprocessed(user_id, since_id)` (one page, up to 50 toots, oldest first), public `toot_to_unified_post(toot)`; helpers `strip_html`, `extract_urls`, `extract_hashtags`.
-- [cli.py] helpers: `setup_logging`, `_redact` (masks secrets in logs), `VALID_PLATFORMS`, `_build_mastodon_client` (exit 1 on 401), `_find_watermark_for_date`, `_TOOT_URL_RE`.
+- [cli.py] helpers: `setup_logging`, `_redact` (masks secrets in logs), `VALID_PLATFORMS`, `_build_mastodon_client` (exit 1 on 401), `_require_config` (the one config load for `run`, `retry`, `config validate`, `audit`, `sync-engagement` and `set-watermark`: a missing file prints the not-found message, an invalid one prints `Config error`, both exit 1), `_locked_command` (the shared preamble of `run` and `retry`), `_find_watermark_for_date`, `_TOOT_URL_RE`.
 - [config.py:load_config] - TOML to `ScholarposterConfig` (pydantic root model); raises `FileNotFoundError` if the file is missing; resolves `audit.file` against the config directory (`AuditConfig.resolved_file`). Also `ConfigError`; `DiscoveryConfig` raises it when `digest_email` holds a newline.
 - [doi_norm.py] - `normalize_doi`, the one DOI comparison form; state, discovery and enrichment import it from here so the state layer does not import enrichment.
 - [models.py] - `UnifiedPost` (`is_media_only`), `LinkEnrichment` (with `enrichment_rank`, `card_title`, `card_description`), `MediaAttachment`, `MediaType` (`from_mime`), `LinkType`, `PostResult`, `PostStatus`, `PlatformState`, `BibliographyEntry`, `sanitize_card_text`.
@@ -25,14 +25,14 @@ Invariants:
 - `summarize_via_agy` raises `BackendDown` when `agy` is missing (`timeout=False`) or times out (`timeout=True`). It returns `(None, None, reason)` when `agy` exits non-zero, reports a `result.status` other than `SUCCESS`, sends no `result` event, or sends an empty response. It logs nothing itself; `summarize` logs the reason once through `_fail`, and adds a `BackendDown` backend to its `down` set. Each call runs `agy --add-dir <fresh tmpdir> --sandbox --mode plan [--model <m>] --print "" --input-format stream-json --output-format stream-json` with `cwd` set to that directory. The prompt and text go to stdin as one stream-json line; tokens come from `result.usage.total_tokens`, else the estimate with `is_estimated` true [agy_client.py:summarize_via_agy] [agy_client.py:BackendDown].
 - `run` and `set-watermark` reject a `--platform` outside `VALID_PLATFORMS` with exit code 2; `retry` rejects anything but `bluesky` or `linkedin` with exit 2 [cli.py:run] [cli.py:retry] [cli.py:set_watermark_cmd].
 - `run` retries a retryable `PostResult` up to 2 times (sleep 1 s, then 2 s) [cli.py:run].
-- `run` appends an audit record in dry-run mode too (`dry_run=dry_run`) when audit is enabled [cli.py:run].
+- `run` appends an audit record in dry-run mode too (`dry_run=dry_run`, status `dry_run`) when audit is enabled [cli.py:run]. `run` enriches a toot once, however many platforms post it [cli.py:run].
 - `agy_client.py` holds the agy backend itself; it defines `summarize_via_agy` directly.
 
 Side effects:
 - File I/O under the config directory (`.env`, state, cache, bibliography, audit, lock) [state.py] [env_writer.py] [cli.py].
-- `run` calls `prune_audit()` at startup (deletes old audit records) and writes the loguru file `logging.file` (default `scholarposter.log`) except under `--dry-run` [cli.py:run] [config.py:LoggingConfig].
+- `run` calls `prune_audit()` at startup (deletes old audit records), except under `--dry-run`. `run` and `retry` write the loguru file `logging.file` (default `scholarposter.log`), except under `--dry-run` [cli.py:run] [cli.py:retry] [config.py:LoggingConfig].
 - `sync-engagement` takes the run lock `scholarposter.lock` [cli.py:sync_engagement_cmd]. `discover` writes `discovery_cache.json` next to the config when `cache_ttl_hours > 0` [cli.py:discover]. `config-update` rewrites `config.toml` atomically via `atomic_write` [state.py:atomic_write, cli.py:config_update_cmd].
-- `run` sends a LinkedIn token-expiry notification and records `refresh_warning_last_sent` [cli.py:_check_linkedin_token_expiry].
+- `run` sends a LinkedIn token-expiry notification (7 days before expiry), and `run` and `retry` send a notification when Mastodon answers 401. Each platform gets one a day: the date is `refresh_warning_last_sent` in `state.json`, under `linkedin` or `mastodon` (`status` shows only posting platforms). Both go to the notifiers of the config file given by `--config`. Dry-run sends neither [cli.py:_check_linkedin_token_expiry] [cli.py:_alert_once_per_day].
 - `summarize_via_agy` adds `--model` when a model is set [agy_client.py].
 - Mastodon API reads through the injected client [collector.py:MastodonCollector].
 - Subprocess `agy` [agy_client.py].
@@ -44,7 +44,7 @@ Side effects:
 - Adapters never mutate state; the CLI owns state, audit and notification calls around `BaseAdapter.post` [adapters/base.py:BaseAdapter] [cli.py:_dispatch_post].
 - Credentials come from `.env` and credential files; files that hold them get mode 0o600 [env_writer.py] [auth/cli.py].
 - Summarizer order is the `backends` list (default `lemonade -> ollama -> agy -> extractive`); an old `backend` key or `gemini` table is a `ConfigError` [config.py:SummarizationConfig] [enrichment/summarizer.py:summarize].
-- `dry_run` does not advance state in the audit sync, and adapters return before their own network calls [audit/engagement.py:sync_engagement] [adapters/bluesky.py:BlueskyAdapter.post]. It does not make `run` state-free: a filtered toot still sets `last_status="skipped"`, `_check_linkedin_token_expiry` still writes `refresh_warning_last_sent` and notifies, and `_dispatch_post` calls `client.login` on Bluesky before `adapter.post` [cli.py:run] [cli.py:_dispatch_post].
+- `dry_run` does not advance state in the audit sync, and adapters return before their own network calls [audit/engagement.py:sync_engagement] [adapters/bluesky.py:BlueskyAdapter.post]. `run --dry-run` and `retry --dry-run` write no state: no `state.json` change (a filtered toot leaves the watermark as it is), no audit pruning, no notification, no alert date. They still append one audit record with status `dry_run` (which can rotate a full audit file), fill the enrichment cache, create the lock file, and, for Bluesky, call `client.login` before `adapter.post` [cli.py:run] [cli.py:_dispatch_post].
 
 ## Global Side Effects
 - Network: Mastodon, Bluesky (AT Protocol), LinkedIn REST, OpenAlex, Crossref, Lemonade, Ollama, ntfy, Signal REST, SMTP, OAuth endpoints.

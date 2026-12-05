@@ -11,6 +11,7 @@
 *   **`install.sh`.** The script no longer edits your shell rc file. It prints the `PATH` line for you to add.
 *   **`discovery.limit`.** A value above 100 now loads as 100 and logs a warning, so an old config still loads. `auth linkedin` and `auth mastodon` now print a short `Error: ...` line and exit 2 on any unexpected error.
 *   **Removed settings.** `audit.min_report_sample`, `discovery.sources` and `refresh_failure_count` in `state.json` did nothing. Old config files with these keys still load.
+*   **`state.json` gains a `mastodon` entry.** It holds only `refresh_warning_last_sent`, the date of the last revoked-token notice. `status` does not list it.
 
 ### Fixed
 
@@ -24,6 +25,15 @@
 *   PDF links are opened once and closed.
 *   A `LINKEDIN_TOKEN_EXPIRES_AT` or toot `created_at` without a time zone counts as UTC and no longer crashes `run` or `status`.
 *   `.gitignore` no longer hides `scholarposter/config.py`. It ignores `discovery_cache.json` and `*.json.lock`.
+*   Dry run: `run --dry-run` and `retry --dry-run` no longer prune the audit log, send failure, token-expiry or revoked-token notices, or write the alert date. A dry run still appends one audit record with status `dry_run`.
+*   `run` and `retry` check the token-expiry and revoked-token notices against the config file named by `--config` (they read `config.toml` in the config directory before).
+*   A revoked Mastodon token (HTTP 401) sends one notice a day, labelled `mastodon`, instead of one on every run labelled `linkedin`.
+*   `config validate`, `audit`, `sync-engagement` and `set-watermark` print the not-found message and exit 1 for a missing config file. `config validate` no longer ends in a traceback.
+*   `retry` writes the log file like `run`, and holds the lock the same way.
+*   A failed post no longer clears `last_posted_at` in `state.json`.
+*   `run` enriches a toot once, not once per platform.
+*   `status` shows the recent failures of a LinkedIn entry whose token is expired.
+*   `config-update` no longer appends a key again when its block sits behind another section's block.
 
 ### Changed
 

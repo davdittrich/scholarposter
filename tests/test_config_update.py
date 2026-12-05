@@ -508,3 +508,47 @@ class TestShippedExampleCoversPlatformFields:
         bluesky = tomllib.loads((root / path).read_text())["platforms"]["bluesky"]
         missing = set(PlatformConfig.model_fields) - set(bluesky) - {"hashtag_rules"}
         assert not missing, f"{path}: [platforms.bluesky] lacks {sorted(missing)}"
+
+
+class TestCrossVersionAppendIsIdempotent:
+    def test_cross_version_append_is_idempotent(self, tmp_path):
+        """Blocks for section A, then B, then A again (a later version): a rerun appends nothing."""
+        example_raw = (
+            '[mastodon]\n'
+            'instance = "https://mastodon.social"\n'
+            'credentials_file = ""\n'
+            '\n'
+            '[logging]\n'
+            'level = "INFO"\n'
+            'rotation = "10 MB"\n'
+            '\n'
+            '[audit]\n'
+            'enabled = false\n'
+        )
+        cfg = _cfg(tmp_path, (
+            '[mastodon]\n'
+            'instance = "https://mastodon.social"\n'
+            'credentials_file = ""\n'
+            '\n'
+            '# --- config-update: logging ---\n'
+            '# Added by scholarposter config-update 1.0.0 — logging\n'
+            '# [logging]\n'
+            '# level = "INFO"\n'
+            '\n'
+            '# --- config-update: audit ---\n'
+            '# Added by scholarposter config-update 1.1.0 — audit\n'
+            '# [audit]\n'
+            '# enabled = false\n'
+            '\n'
+            '# --- config-update: logging ---\n'
+            '# Added by scholarposter config-update 1.2.0 — logging\n'
+            '# rotation = "10 MB"\n'
+        ))
+        before = cfg.read_text(encoding="utf-8")
+        with patch("scholarposter.cli._load_example_config",
+                   return_value=(example_raw, tomllib.loads(example_raw))):
+            for _ in range(2):
+                result = runner.invoke(app, ["config-update", "--config", str(cfg)])
+                assert result.exit_code == 0
+                assert "up to date" in result.output
+        assert cfg.read_text(encoding="utf-8") == before

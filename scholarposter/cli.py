@@ -9,9 +9,11 @@ import re
 import sys
 import time
 import tomllib
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from functools import partial
 from pathlib import Path
-from typing import Any, Iterator, NoReturn, Optional
+from typing import Any, Callable, Iterator, NoReturn, Optional
 
 import typer
 from dotenv import load_dotenv
@@ -37,6 +39,7 @@ app = typer.Typer(help="Mastodon cross-poster for academics.")
 app.add_typer(auth_app, name="auth")
 
 VALID_PLATFORMS = {"bluesky", "linkedin", "all"}
+_POSTING_PLATFORMS = VALID_PLATFORMS - {"all"}
 _CONFIG_NOT_FOUND = (
     "Config not found: {config}\n"
     "Run install.sh, or copy scholarposter/data/config.example.toml to config.toml. "
@@ -97,6 +100,54 @@ def _exit_on_config_error(exc: Exception) -> NoReturn:
     """One owner of the rule: a config that fails validation prints one message and exits 1."""
     typer.echo(f"Config error: {exc}", err=True)
     raise typer.Exit(code=1)
+
+
+def _require_config(config: Path) -> ScholarposterConfig:
+    """One owner of the load rule for the commands that need a config: a missing or invalid file exits 1."""
+    try:
+        return load_config(config)
+    except FileNotFoundError:
+        typer.echo(_CONFIG_NOT_FOUND.format(config=config), err=True)
+        raise typer.Exit(code=1)
+    except Exception as e:
+        _exit_on_config_error(e)
+
+
+@contextmanager
+def _locked_command(
+    config: Path, verbose: bool, quiet: bool, dry_run: bool, busy_msg: str,
+) -> Iterator[tuple[ScholarposterConfig, StateManager, Path]]:
+    """The preamble of `run` and `retry`: config, logging, state and the process lock.
+
+    Yields (cfg, state_mgr, env_path) with the lock held and releases it on exit. A held lock exits 0:
+    another instance is running, which is no error for cron (FR-40).
+    """
+    env_path = config.parent.resolve() / ".env"
+    load_dotenv(dotenv_path=env_path)
+    cfg = _require_config(config)
+    log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
+    # Resolve against the config directory like the state files; an absolute path stays absolute.
+    log_file = None if dry_run or not cfg.logging.file else str(config.parent.resolve() / cfg.logging.file)
+    setup_logging(level=log_level, log_file=log_file)
+    _check_env_permissions(cfg, env_path)
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
+    if not state_mgr.acquire_lock():
+        logger.info(busy_msg)
+        raise typer.Exit(code=0)
+    try:
+        yield cfg, state_mgr, env_path
+    finally:
+        state_mgr.release_lock()
+
+
+def _alerting(
+    cfg: ScholarposterConfig, state_mgr: StateManager, dry_run: bool,
+) -> tuple[list[BaseNotifier], Optional[Callable[[str, str], None]]]:
+    """(notifiers, alert) for a command that holds the lock. A dry run sends no notice and writes no state: it gets neither."""
+    if dry_run:
+        return [], None
+    notifiers = _build_notifiers(cfg.notifications.backends)
+    return notifiers, partial(_alert_once_per_day, state_mgr, notifiers)
 
 
 def _load_config_and_state(config: Path) -> tuple[StateManager, Optional[Any]]:
@@ -192,40 +243,22 @@ def run(
     quiet: bool = typer.Option(False, "--quiet", help="Suppress INFO logging"),
 ) -> None:
     """Cross-post the oldest unprocessed Mastodon toot to configured platforms."""
-    env_path = Path(config).parent.resolve() / ".env"
-    load_dotenv(dotenv_path=env_path)
     if platform not in VALID_PLATFORMS:
         typer.echo(f"Invalid platform '{platform}'. Choose from: {', '.join(sorted(VALID_PLATFORMS))}", err=True)
         raise typer.Exit(code=2)
 
-    try:
-        cfg = load_config(config)
-    except FileNotFoundError:
-        typer.echo(_CONFIG_NOT_FOUND.format(config=config), err=True)
-        raise typer.Exit(code=1)
-    except Exception as e:
-        _exit_on_config_error(e)
-    log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
-    # Resolve against the config directory like the state files; an absolute path stays absolute.
-    log_file = None if dry_run or not cfg.logging.file else str(config.parent.resolve() / cfg.logging.file)
-    setup_logging(level=log_level, log_file=log_file)
+    with _locked_command(
+        config, verbose, quiet, dry_run, "Another instance is already running. Exiting cleanly.",
+    ) as (cfg, state_mgr, _):
+        # Dry-run writes no durable state beyond the audit line and the caches: it keeps old audit records.
+        if not dry_run:
+            state_mgr.prune_audit()
+        notifiers, alert = _alerting(cfg, state_mgr, dry_run)
 
-    _check_env_permissions(cfg, env_path)
-
-    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
-
-    if not state_mgr.acquire_lock():
-        # FR-40: lock held = another instance running; exit 0 (not an error for cron)
-        logger.info("Another instance is already running. Exiting cleanly.")
-        raise typer.Exit(code=0)
-
-    state_mgr.prune_audit()
-
-    try:
-        mastodon = _build_mastodon_client(cfg, env_path)
+        mastodon = _build_mastodon_client(cfg, alert)
         collector = MastodonCollector(mastodon)
         pipeline = EnrichmentPipeline(config=cfg.enrichment, cache=state_mgr)
-        notifiers = _build_notifiers(cfg.notifications.backends)
+        enriched: dict[str, UnifiedPost] = {}  # one enrichment per toot, however many platforms post it
 
         platforms_to_run = (
             list(cfg.platforms.keys()) if platform == "all" else [platform]
@@ -235,7 +268,7 @@ def run(
         user_id: Optional[str] = None
 
         # FR-60: LinkedIn refresh token expiry warning (7 days)
-        _check_linkedin_token_expiry(state_mgr, env_path)
+        _check_linkedin_token_expiry(alert)
 
         for plat in platforms_to_run:
             if plat not in cfg.platforms:
@@ -248,44 +281,64 @@ def run(
             if user_id is None:
                 user_id = mastodon.me()["id"]
 
-            since_id = state_mgr.get_since_id(plat)
-            posts = collector.fetch_unprocessed(user_id=user_id, since_id=since_id)
-            if not posts:
-                logger.info(f"[{plat}] No unprocessed toots found.")
-                continue
+            _run_platform(
+                plat, plat_cfg, user_id, cfg=cfg, state_mgr=state_mgr, collector=collector,
+                pipeline=pipeline, enriched=enriched, notifiers=notifiers, dry_run=dry_run,
+            )
 
-            # FR-8: evaluate filters BEFORE enrichment (fail fast, don't waste API calls)
-            post = None
-            for candidate in posts:
-                filter_result = evaluate_filters(candidate, plat_cfg.filters)
-                if filter_result.passed:
-                    post = candidate
-                    break
-                logger.info(f"[{plat}] Toot {candidate.source_id} filtered: {filter_result.reason}")
-            if post is None:
-                newest = max(int(p.source_id) for p in posts)
-                if not dry_run and _is_newer(state_mgr, plat, newest):
-                    state_mgr.update_platform_state(plat, PlatformState(last_toot_id=newest, last_status="skipped"))
-                continue
 
-            post = pipeline.enrich(post)
+def _run_platform(
+    plat: str,
+    plat_cfg: PlatformConfig,
+    user_id: str,
+    *,
+    cfg: ScholarposterConfig,
+    state_mgr: StateManager,
+    collector: MastodonCollector,
+    pipeline: EnrichmentPipeline,
+    enriched: dict[str, UnifiedPost],
+    notifiers: list[BaseNotifier],
+    dry_run: bool,
+) -> None:
+    """One platform of a `run`: pick the oldest toot that passes the filters, enrich it, post it, record the outcome."""
+    since_id = state_mgr.get_since_id(plat)
+    posts = collector.fetch_unprocessed(user_id=user_id, since_id=since_id)
+    if not posts:
+        logger.info(f"[{plat}] No unprocessed toots found.")
+        return
 
-            result = _dispatch_with_retry(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr)
+    # FR-8: evaluate filters BEFORE enrichment (fail fast, don't waste API calls)
+    post = None
+    for candidate in posts:
+        filter_result = evaluate_filters(candidate, plat_cfg.filters)
+        if filter_result.passed:
+            post = candidate
+            break
+        logger.info(f"[{plat}] Toot {candidate.source_id} filtered: {filter_result.reason}")
+    if post is None:
+        newest = max(int(p.source_id) for p in posts)
+        if not dry_run and _is_newer(state_mgr, plat, newest):
+            state_mgr.update_platform_state(plat, PlatformState(last_toot_id=newest, last_status="skipped"))
+        return
 
-            repeat = _is_repeat_failure(state_mgr, plat, post, result)
-            _record_outcome(state_mgr, cfg, plat, post, result, dry_run)
+    if post.source_id not in enriched:
+        enriched[post.source_id] = pipeline.enrich(post)
+    post = enriched[post.source_id]
 
-            if result.status == PostStatus.POSTED:
-                logger.info(f"[{plat}] Posted {post.source_id}: {result.post_url}")
-            else:
-                logger.error(f"[{plat}] Failed to post {post.source_id}: {result.error}")
-                for notifier in [] if repeat else notifiers:
-                    try:
-                        notifier.notify(plat, post.source_id, result.error or "unknown error")
-                    except Exception as e:
-                        logger.warning(f"Notification dispatch failed: {e}")
-    finally:
-        state_mgr.release_lock()
+    result = _dispatch_with_retry(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr)
+
+    repeat = _is_repeat_failure(state_mgr, plat, post, result)
+    _record_outcome(state_mgr, cfg, plat, post, result, dry_run)
+
+    if result.status == PostStatus.POSTED:
+        logger.info(f"[{plat}] Posted {post.source_id}: {result.post_url}")
+    else:
+        logger.error(f"[{plat}] Failed to post {post.source_id}: {result.error}")
+        for notifier in [] if repeat else notifiers:
+            try:
+                notifier.notify(plat, post.source_id, result.error or "unknown error")
+            except Exception as e:
+                logger.warning(f"Notification dispatch failed: {e}")
 
 
 def _is_newer(state_mgr: StateManager, platform: str, toot_id: int) -> bool:
@@ -330,10 +383,11 @@ def _record_outcome(
         fields["last_toot_id"] = toot_id
     if result.auth_expired:
         fields["auth_status"] = "auth_expired"
-    # FR-37: set last_posted_at on success; last_error on failure
+    # FR-37: set last_posted_at on success only (an unset field keeps the stored value); last_error on failure
+    if result.status == PostStatus.POSTED:
+        fields["last_posted_at"] = datetime.now(timezone.utc)
     state_mgr.update_platform_state(platform, PlatformState(
         last_status=result.status.value,
-        last_posted_at=datetime.now(timezone.utc) if result.status == PostStatus.POSTED else None,
         last_error=result.error,
         **fields,
     ), toot_id=toot_id)
@@ -366,9 +420,9 @@ def _record_outcome(
 
 def _build_mastodon_client(
     cfg: ScholarposterConfig,
-    env_path: Optional[Path] = None,
+    alert: Optional[Callable[[str, str], None]] = None,
 ) -> Mastodon:
-    """Construct Mastodon client with token validation. Exits 1 on 401 with re-auth instructions."""
+    """Construct Mastodon client with token validation. Exits 1 on 401 with re-auth instructions (and `alert`, once a day)."""
     mastodon_client = Mastodon(
         access_token=cfg.mastodon.credentials_file,
         api_base_url=cfg.mastodon.instance,
@@ -378,12 +432,10 @@ def _build_mastodon_client(
         return mastodon_client
     except MastodonAPIError as e:
         if getattr(getattr(e, "response", None), "status_code", None) == 401:
-            logger.error("Mastodon token revoked. Run `scholarposter auth mastodon` to re-authorize.")
-            if env_path:
-                _send_refresh_notification(
-                    env_path,
-                    "Mastodon token revoked. Run `scholarposter auth mastodon` to re-authorize."
-                )
+            msg = "Mastodon token revoked. Run `scholarposter auth mastodon` to re-authorize."
+            logger.error(msg)
+            if alert:
+                alert("mastodon", msg)
             raise typer.Exit(code=1)
         else:
             logger.warning(f"Mastodon verify_credentials failed: {_redact(str(e))}")
@@ -461,52 +513,45 @@ def _dispatch_with_retry(platform: str, *args: Any, **kwargs: Any) -> PostResult
     return result
 
 
-def _check_linkedin_token_expiry(state_mgr: StateManager, env_path: Path) -> None:
-    """FR-60: Warn 7 days before LinkedIn access token expiry."""
-    expires_str = os.environ.get("LINKEDIN_TOKEN_EXPIRES_AT")
-    if not expires_str:
-        return
-    expires = parse_utc(expires_str)
+_EXPIRY_WARN_DAYS = 7
+
+
+def _linkedin_expiry() -> Optional[tuple[datetime, int]]:
+    """(expiry, whole days left) from LINKEDIN_TOKEN_EXPIRES_AT; None when it is unset or unreadable."""
+    expires = parse_utc(os.environ.get("LINKEDIN_TOKEN_EXPIRES_AT"))
     if expires is None:
-        return
-    days_left = (expires - datetime.now(timezone.utc)).days
-    if days_left > 7:
-        return
+        return None
+    return expires, (expires - datetime.now(timezone.utc)).days
 
-    # Dedup: one warning per day (UTC)
-    today = datetime.now(timezone.utc).date()
-    li_state = state_mgr.load_state().get("linkedin", {})
-    last_warned = li_state.get("refresh_warning_last_sent")
-    if last_warned:
-        try:
-            if date.fromisoformat(last_warned) == today:
-                return
-        except (ValueError, TypeError):
-            pass
 
-    msg = f"LinkedIn token expires on {expires.date()}. Run `scholarposter auth linkedin` to re-authorize."
+def _check_linkedin_token_expiry(alert: Optional[Callable[[str, str], None]]) -> None:
+    """FR-60: Warn 7 days before LinkedIn access token expiry. Without an `alert` it only logs."""
+    expiry = _linkedin_expiry()
+    if expiry is None or expiry[1] > _EXPIRY_WARN_DAYS:
+        return
+    msg = f"LinkedIn token expires on {expiry[0].date()}. Run `scholarposter auth linkedin` to re-authorize."
     logger.warning(msg)
-    _send_refresh_notification(env_path, msg)
-    state_mgr.update_platform_state("linkedin", PlatformState(
-        refresh_warning_last_sent=today,
-    ))
+    if alert:
+        alert("linkedin", msg)
 
 
-def _send_refresh_notification(env_path: Path, message: str) -> None:
-    """Send a notification about LinkedIn token refresh issues."""
-    config_path = env_path.parent / "config.toml"
-    if not config_path.exists():
-        return
+def _alert_once_per_day(
+    state_mgr: StateManager, notifiers: list[BaseNotifier], platform: str, message: str,
+) -> None:
+    """Send `message` to every notifier unless this platform's alert already went out today (UTC)."""
+    today = datetime.now(timezone.utc).date()
+    last_sent = state_mgr.load_state().get(platform, {}).get("refresh_warning_last_sent")
     try:
-        cfg = load_config(config_path)
-        notifiers = _build_notifiers(cfg.notifications.backends)
-        for notifier in notifiers:
-            try:
-                notifier.notify("linkedin", "token-refresh", message)
-            except Exception as e:
-                logger.warning(f"Refresh notification failed: {e}")
-    except Exception as e:
-        logger.warning(f"Could not load config for notifications: {e}")
+        if last_sent and date.fromisoformat(last_sent) == today:
+            return
+    except (ValueError, TypeError):
+        pass
+    for notifier in notifiers:
+        try:
+            notifier.notify(platform, "token-refresh", message)
+        except Exception as e:
+            logger.warning(f"Refresh notification failed: {e}")
+    state_mgr.update_platform_state(platform, PlatformState(refresh_warning_last_sent=today))
 
 
 @app.command()
@@ -528,7 +573,8 @@ def status(
     setup_logging(level=log_level)
 
     state_mgr = StateManager.from_config(cfg, config.parent.resolve()) if cfg else StateManager()
-    state = state_mgr.load_state()
+    # Only posting platforms: state also holds the "mastodon" alert date, which is no platform.
+    state = {p: d for p, d in state_mgr.load_state().items() if p in _POSTING_PLATFORMS}
 
     if not state:
         typer.echo("No state recorded yet.")
@@ -560,29 +606,20 @@ def status(
         pending = pending_counts.get(plat, "?")
 
         # FR-62: LinkedIn auth status display
-        if plat == "linkedin":
-            auth_st = data.get("auth_status", "normal")
-            if auth_st == "auth_expired":
-                typer.echo(f"{plat}: token expired — run `scholarposter auth linkedin`")
-                continue
-            expires_at = os.environ.get("LINKEDIN_TOKEN_EXPIRES_AT")
-            extra = ""
-            if expires_at:
-                if (expires := parse_utc(expires_at)) is not None:
-                    days = (expires - datetime.now(timezone.utc)).days
-                    extra = f", token_expires_in={days}d"
-                    if days <= 7:
-                        extra += " (WARNING: expiring soon)"
-
+        if plat == "linkedin" and data.get("auth_status") == "auth_expired":
+            typer.echo(f"{plat}: token expired — run `scholarposter auth linkedin`")
         else:
             extra = ""
-
-        typer.echo(
-            f"{plat}: last_toot_id={data.get('last_toot_id')}, "
-            f"status={data.get('last_status')}, "
-            f"pending={pending}, "
-            f"last_error={data.get('last_error')}{extra}"
-        )
+            if plat == "linkedin" and (expiry := _linkedin_expiry()):
+                extra = f", token_expires_in={expiry[1]}d"
+                if expiry[1] <= _EXPIRY_WARN_DAYS:
+                    extra += " (WARNING: expiring soon)"
+            typer.echo(
+                f"{plat}: last_toot_id={data.get('last_toot_id')}, "
+                f"status={data.get('last_status')}, "
+                f"pending={pending}, "
+                f"last_error={data.get('last_error')}{extra}"
+            )
         if errors := data.get("recent_errors"):
             typer.echo(f"  Recent failures ({len(errors)}):")
             for e in errors[-10:]:
@@ -602,38 +639,21 @@ def retry(
     quiet: bool = typer.Option(False, "--quiet", help="Suppress INFO logging"),
 ) -> None:
     """Retry posting a specific toot to a single platform."""
-    env_path = Path(config).parent.resolve() / ".env"
-    load_dotenv(dotenv_path=env_path)
     if platform not in {"bluesky", "linkedin"}:
         typer.echo(f"Invalid platform '{platform}'. Choose from: bluesky, linkedin", err=True)
         raise typer.Exit(code=2)
 
-    try:
-        cfg = load_config(config)
-    except FileNotFoundError:
-        typer.echo(_CONFIG_NOT_FOUND.format(config=config), err=True)
-        raise typer.Exit(code=1)
-    except Exception as e:
-        _exit_on_config_error(e)
-    log_level = "DEBUG" if verbose else ("WARNING" if quiet else cfg.logging.level)
-    setup_logging(level=log_level)
-    _check_env_permissions(cfg, env_path)
-
-    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
-
-    if not state_mgr.acquire_lock():
-        # FR-40: lock held = another instance running; exit 0 (not an error)
-        logger.info("Another instance is already running. Retry after current run completes.")
-        raise typer.Exit(code=0)
-
-    try:
-        # Validate config before any API calls (guard inside try so lock is always released)
+    with _locked_command(
+        config, verbose, quiet, dry_run, "Another instance is already running. Retry after current run completes.",
+    ) as (cfg, state_mgr, _):
+        # Validate config before any API calls
         if platform not in cfg.platforms:
             typer.echo(f"Platform '{platform}' not configured.", err=True)
             raise typer.Exit(code=1)
         plat_cfg = cfg.platforms[platform]
 
-        mastodon = _build_mastodon_client(cfg, env_path)
+        _, alert = _alerting(cfg, state_mgr, dry_run)
+        mastodon = _build_mastodon_client(cfg, alert)
         collector = MastodonCollector(mastodon)
         pipeline = EnrichmentPipeline(config=cfg.enrichment, cache=state_mgr)
 
@@ -652,8 +672,6 @@ def retry(
             logger.error(f"[{platform}] Retry failed {post.source_id}: {result.error}")
             typer.echo(f"FAILED: {result.error}", err=True)
             raise typer.Exit(code=1)
-    finally:
-        state_mgr.release_lock()
 
 
 @app.command(name="config")
@@ -666,10 +684,7 @@ def config_cmd(
         typer.echo(f"Unknown action '{action}'. Available: validate", err=True)
         raise typer.Exit(code=2)
 
-    try:
-        cfg = load_config(config)
-    except _REJECTED_CONFIG as e:
-        _exit_on_config_error(e)
+    cfg = _require_config(config)
     _print_masked_config(cfg.model_dump())
 
 
@@ -735,23 +750,19 @@ def _collect_missing_keys(
 
 
 def _is_key_commented(raw: str, section: str, key: str) -> bool:
-    """Return True if '# key =' appears within this section's config-update block(s).
+    """Return True if '# key =' appears within one of this section's config-update blocks.
 
-    Scans from the first matching sentinel to EOF, but stops at any sentinel
-    belonging to a *different* section to prevent cross-section false positives.
-    Multiple same-section sentinels (cross-version appends) are scanned through.
+    A block runs from its sentinel line to the next sentinel line. Blocks of other sections are
+    skipped (no cross-section matches); every block of this section counts, wherever it sits
+    (cross-version appends interleave with other sections' blocks).
     """
     sentinel = f"# --- config-update: {section} ---"
-    idx = raw.find(sentinel)
-    if idx == -1:
-        return False
-    region = raw[idx:]
-    for line in region.splitlines():
+    in_block = False
+    for line in raw.splitlines():
         stripped = line.strip()
-        # Stop at a different section's sentinel to avoid cross-section matches
-        if (stripped.startswith("# --- config-update:") and stripped != sentinel):
-            break
-        if stripped.startswith(f"# {key} =") or stripped.startswith(f"# {key}="):
+        if stripped.startswith("# --- config-update:"):
+            in_block = stripped == sentinel
+        elif in_block and (stripped.startswith(f"# {key} =") or stripped.startswith(f"# {key}=")):
             return True
     return False
 
@@ -1169,11 +1180,7 @@ def audit_cmd(
     import io
     import json as json_mod
 
-    try:
-        cfg = load_config(config)
-    except Exception as e:
-        typer.echo(f"Config error: {e}", err=True)
-        raise typer.Exit(code=1)
+    cfg = _require_config(config)
 
     if not cfg.audit.enabled or cfg.audit.resolved_file is None:
         typer.echo("Audit logging is disabled. Set [audit] enabled = true in config.toml.", err=True)
@@ -1282,11 +1289,7 @@ def sync_engagement_cmd(
     """Sync Bluesky likes/reposts into audit.jsonl (FR-93)."""
     from scholarposter.audit.engagement import sync_engagement
 
-    try:
-        cfg = load_config(config)
-    except Exception as e:
-        typer.echo(f"Config error: {e}", err=True)
-        raise typer.Exit(code=1)
+    cfg = _require_config(config)
 
     env_path = Path(config).parent.resolve() / ".env"
     load_dotenv(dotenv_path=env_path)
@@ -1425,11 +1428,7 @@ def set_watermark_cmd(
     platforms_to_write = ["bluesky", "linkedin"] if platform == "all" else [platform]
 
     # --- Load config once (needed for StateManager in all modes; mastodon in --date mode) ---
-    try:
-        cfg = load_config(config)
-    except Exception as e:
-        typer.echo(f"Config error: {e}", err=True)
-        raise typer.Exit(code=1)
+    cfg = _require_config(config)
 
     state_mgr = StateManager.from_config(cfg, config.parent.resolve())
 

@@ -504,7 +504,7 @@ class TestCliRun:
             mock_dispatch.return_value = PostResult(platform="bluesky", status=PostStatus.FAILED, error="boom")
             runner.invoke(app, ["run", "--config", str(config_file)])
         ps_arg = mock_state.update_platform_state.call_args[0][1]
-        assert ps_arg.last_posted_at is None
+        assert "last_posted_at" not in ps_arg.model_fields_set
 
 
 # ---------------------------------------------------------------------------
@@ -1262,12 +1262,12 @@ def _write_state(tmp_path, last_toot_id: int) -> Path:
     return path
 
 
-def _invoke(tmp_path, args, toots, dispatch_result=None, toml=_FILTER_TOML, links=None):
+def _invoke(tmp_path, args, toots, dispatch_result=None, toml=_FILTER_TOML, links=None, name="config.toml"):
     """Run `args` against a real collector fed `toots` (newest first), a real state file, a stubbed poster."""
     import json as _json
     from scholarposter.cli import _dispatch_post as real_dispatch
 
-    config_file = tmp_path / "config.toml"
+    config_file = tmp_path / name
     config_file.write_text(toml)
     by_id = {t["id"]: t for t in toots}
     with (
@@ -1421,3 +1421,209 @@ class TestNotifyOnlyOnNewFailure:
         skipped = PostResult(platform="bluesky", status=PostStatus.SKIPPED, error="BLUESKY_EMAIL missing")
         # SKIPPED keeps the watermark, so toot 7 is the oldest unprocessed one only after toot 6 is gone from the feed.
         assert self._runs(tmp_path, (6, skipped), (7, skipped)).notify.call_count == 2
+
+
+class TestRequireConfig:
+    """One owner (`_require_config`): a missing config file prints the not-found message and exits 1."""
+
+    @pytest.mark.parametrize("args", [
+        ["run"],
+        ["retry", "--platform", "bluesky", "--toot-id", "1"],
+        ["audit"],
+        ["sync-engagement"],
+        ["set-watermark", "--toot-id", "1"],
+    ])
+    def test_missing_file_exits_1_with_not_found_message(self, tmp_path, args):
+        result = runner.invoke(app, args + ["--config", str(tmp_path / "missing.toml")])
+        assert result.exit_code == 1
+        assert "Config not found" in result.output
+        assert not isinstance(result.exception, FileNotFoundError)
+
+    def test_config_validate_missing_file_exits_1(self, tmp_path):
+        result = runner.invoke(app, ["config", "--config", str(tmp_path / "missing.toml"), "validate"])
+        assert result.exit_code == 1
+        assert "Config not found" in result.output
+
+
+class TestRetryLogFile:
+    def test_retry_writes_log_next_to_config(self, tmp_path):
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(_BSKY_TOML)
+        with patch("scholarposter.cli.StateManager") as mock_state_cls:
+            mock_state_cls.from_config.return_value.acquire_lock.return_value = False
+            result = runner.invoke(app, ["retry", "--platform", "bluesky", "--toot-id", "1", "--config", str(config_file)])
+        assert result.exit_code == 0
+        assert (tmp_path / "scholarposter.log").exists()
+
+    def test_retry_dry_run_writes_no_log_file(self, tmp_path):
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(_BSKY_TOML)
+        with patch("scholarposter.cli.StateManager") as mock_state_cls:
+            mock_state_cls.from_config.return_value.acquire_lock.return_value = False
+            runner.invoke(app, ["retry", "--platform", "bluesky", "--toot-id", "1", "--dry-run", "--config", str(config_file)])
+        assert not (tmp_path / "scholarposter.log").exists()
+
+
+# ---------------------------------------------------------------------------
+# dry-run writes no durable state; alerts go out once per day (mastodon-4z6, 8hu, bja, ssl, vkh, 74t, 0oc, z16)
+# ---------------------------------------------------------------------------
+
+_AUDIT_TOML = _FILTER_TOML + "\n[audit]\nenabled=true\n"
+_PAST_EXPIRY = "2020-01-01T00:00:00Z"
+
+
+def _read_state(tmp_path) -> dict:
+    import json as _json
+    return _json.loads((tmp_path / "state.json").read_text())
+
+
+def _invoke_with_401(tmp_path, args, notifier):
+    """Run `args` against a Mastodon client whose token check answers 401."""
+    from mastodon import MastodonAPIError
+    err = MastodonAPIError("revoked")
+    err.response = MagicMock(status_code=401)
+    (tmp_path / "config.toml").write_text(_BSKY_TOML)
+    with (
+        patch("scholarposter.cli.Mastodon") as mock_mastodon_cls,
+        patch("scholarposter.cli.setup_logging"),
+        patch("scholarposter.cli._build_notifiers", return_value=[notifier]),
+    ):
+        mock_mastodon_cls.return_value.account_verify_credentials.side_effect = err
+        return runner.invoke(app, args + ["--config", str(tmp_path / "config.toml")])
+
+
+class TestDryRunWritesNoDurableState:
+    def test_dry_run_keeps_audit_bytes(self, tmp_path):
+        audit = tmp_path / "audit.jsonl"
+        audit.write_text('{"timestamp": "2000-01-01T00:00:00+00:00", "toot_id": "1", "platform": "bluesky"}\n')
+        before = audit.read_bytes()
+        result, _, _ = _invoke(tmp_path, ["run", "--dry-run"], [], toml=_AUDIT_TOML)
+        assert result.exit_code == 0, result.output
+        assert audit.read_bytes() == before
+
+    def test_run_prunes_old_audit_records(self, tmp_path):
+        audit = tmp_path / "audit.jsonl"
+        audit.write_text('{"timestamp": "2000-01-01T00:00:00+00:00", "toot_id": "1", "platform": "bluesky"}\n')
+        result, _, _ = _invoke(tmp_path, ["run"], [], toml=_AUDIT_TOML)
+        assert result.exit_code == 0, result.output
+        assert audit.read_text() == ""
+
+    def test_dry_run_expiry_warning_writes_no_state(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("LINKEDIN_TOKEN_EXPIRES_AT", _PAST_EXPIRY)
+        notifier = MagicMock()
+        with patch("scholarposter.cli._build_notifiers", return_value=[notifier]):
+            result, _, _ = _invoke(tmp_path, ["run", "--dry-run"], [])
+        assert result.exit_code == 0, result.output
+        assert not (tmp_path / "state.json").exists()
+        notifier.notify.assert_not_called()
+
+    def test_run_expiry_warning_notifies_and_records_the_day(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("LINKEDIN_TOKEN_EXPIRES_AT", _PAST_EXPIRY)
+        notifier = MagicMock()
+        with patch("scholarposter.cli._build_notifiers", return_value=[notifier]):
+            _invoke(tmp_path, ["run"], [])
+            _invoke(tmp_path, ["run"], [])
+        assert notifier.notify.call_count == 1
+        assert notifier.notify.call_args.args[0] == "linkedin"
+        assert _read_state(tmp_path)["linkedin"]["refresh_warning_last_sent"] == datetime.now(timezone.utc).date().isoformat()
+
+    def test_dry_run_sends_no_notification(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("BLUESKY_EMAIL", raising=False)
+        monkeypatch.delenv("BLUESKY_PASSWORD", raising=False)
+        _write_state(tmp_path, 5)
+        notifier = MagicMock()
+        with patch("scholarposter.cli._build_notifiers", return_value=[notifier]):
+            result, _, _ = _invoke(tmp_path, ["run", "--dry-run"], [_raw_toot(6)])
+        assert result.exit_code == 0, result.output
+        notifier.notify.assert_not_called()
+
+    @pytest.mark.parametrize("args", [["run", "--dry-run"], ["retry", "--platform", "bluesky", "--toot-id", "1", "--dry-run"]])
+    def test_dry_run_mastodon_401_sends_no_alert_and_writes_no_state(self, tmp_path, args):
+        notifier = MagicMock()
+        result = _invoke_with_401(tmp_path, args, notifier)
+        assert result.exit_code == 1
+        notifier.notify.assert_not_called()
+        assert not (tmp_path / "state.json").exists()
+
+
+class TestAlertOncePerDay:
+    def test_expiry_notice_uses_given_config_file(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("LINKEDIN_TOKEN_EXPIRES_AT", _PAST_EXPIRY)
+        notifier = MagicMock()
+        with patch("scholarposter.cli._build_notifiers", return_value=[notifier]):
+            result, _, _ = _invoke(tmp_path, ["run"], [], name="my.toml")
+        assert result.exit_code == 0, result.output
+        assert not (tmp_path / "config.toml").exists()
+        assert notifier.notify.call_count == 1
+
+    @pytest.mark.parametrize("args", [["run"], ["retry", "--platform", "bluesky", "--toot-id", "1"]])
+    def test_mastodon_401_notifies_once_per_day_as_mastodon(self, tmp_path, args):
+        notifier = MagicMock()
+        first = _invoke_with_401(tmp_path, args, notifier)
+        second = _invoke_with_401(tmp_path, args, notifier)
+        assert first.exit_code == second.exit_code == 1
+        assert notifier.notify.call_count == 1
+        assert notifier.notify.call_args.args[0] == "mastodon"
+        assert _read_state(tmp_path)["mastodon"]["refresh_warning_last_sent"] == datetime.now(timezone.utc).date().isoformat()
+
+    def test_status_hides_the_mastodon_entry(self, tmp_path):
+        import json as _json
+        (tmp_path / "config.toml").write_text(_BASE_TOML)
+        state_file = tmp_path / "state.json"
+        state_file.write_text(_json.dumps({"mastodon": {"refresh_warning_last_sent": "2026-01-01"}}))
+        with patch("scholarposter.cli.Mastodon"):
+            only = runner.invoke(app, ["status", "--config", str(tmp_path / "config.toml")])
+            state_file.write_text(_json.dumps({
+                "mastodon": {"refresh_warning_last_sent": "2026-01-01"},
+                "bluesky": {"last_toot_id": 5, "last_status": "posted"},
+            }))
+            both = runner.invoke(app, ["status", "--config", str(tmp_path / "config.toml")])
+        assert "No state recorded yet." in only.output
+        assert "bluesky: last_toot_id=5" in both.output
+        assert "mastodon" not in both.output
+
+
+class TestFailedResultKeepsLastPostedAt:
+    def test_failed_result_keeps_last_posted_at(self, tmp_path):
+        import json as _json
+        (tmp_path / "state.json").write_text(_json.dumps({
+            "bluesky": {"last_toot_id": 5, "last_status": "posted", "last_posted_at": "2026-01-01T00:00:00+00:00"},
+        }))
+        failed = PostResult(platform="bluesky", status=PostStatus.FAILED, error="boom")
+        _, st, _ = _invoke(tmp_path, ["run"], [_raw_toot(6)], failed)
+        assert st["last_status"] == "failed"
+        assert st["last_posted_at"] == "2026-01-01T00:00:00+00:00"
+
+
+class TestRunEnrichesEachTootOnce:
+    def test_run_enriches_each_toot_once(self, tmp_path):
+        from scholarposter.enrichment.pipeline import EnrichmentPipeline
+        (tmp_path / "config.toml").write_text(_BSKY_TOML + "\n[platforms.linkedin]\nenabled=true\n")
+        posted = PostResult(platform="bluesky", status=PostStatus.POSTED, post_url="https://bsky.app/p/1")
+        with (
+            patch("scholarposter.cli.Mastodon") as mock_mastodon_cls,
+            patch("scholarposter.cli.setup_logging"),
+            patch("scholarposter.cli._dispatch_post", return_value=posted) as mock_dispatch,
+            patch.object(EnrichmentPipeline, "enrich", autospec=True, side_effect=lambda self, p: p) as enrich,
+        ):
+            mock_mastodon_cls.return_value.me.return_value = {"id": "1"}
+            mock_mastodon_cls.return_value.account_statuses.return_value = [_raw_toot(6)]
+            result = runner.invoke(app, ["run", "--config", str(tmp_path / "config.toml")])
+        assert result.exit_code == 0, result.output
+        assert mock_dispatch.call_count == 2
+        assert enrich.call_count == 1
+
+
+class TestStatusExpiredShowsRecentFailures:
+    def test_status_expired_shows_recent_failures(self, tmp_path):
+        import json as _json
+        (tmp_path / "config.toml").write_text(_BASE_TOML)
+        (tmp_path / "state.json").write_text(_json.dumps({"linkedin": {
+            "last_toot_id": 5, "auth_status": "auth_expired", "last_error": "HTTP 401",
+            "recent_errors": [{"toot_id": "5", "error": "HTTP 401", "timestamp": "2026-04-22T10:00:00+00:00"}],
+        }}))
+        with patch("scholarposter.cli.Mastodon"):
+            result = runner.invoke(app, ["status", "--config", str(tmp_path / "config.toml")])
+        assert "token expired" in result.output
+        assert "Recent failures (1)" in result.output
+        assert "toot 5: HTTP 401" in result.output

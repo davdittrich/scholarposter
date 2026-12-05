@@ -30,7 +30,9 @@ displays the code directly on the page — paste it into the terminal prompt.
 
 Mastodon tokens do not expire unless you revoke them from Settings → Authorized apps.
 If a token is revoked, scholarposter detects the 401 error and asks you to re-run
-`scholarposter auth mastodon`.
+`scholarposter auth mastodon`. `run` and `retry` also send this message to your
+notification backends, at most once a day. The date is kept in `state.json` under
+`mastodon`. `--dry-run` sends no notification.
 
 There is no automatic token re-creation — the OAuth flow requires browser interaction.
 

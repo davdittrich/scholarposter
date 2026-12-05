@@ -1,5 +1,5 @@
 """LINKEDIN_TOKEN_EXPIRES_AT goes through parse_utc: naive means UTC, bad input is skipped."""
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,18 +11,19 @@ from scholarposter.state import StateManager
 
 runner = CliRunner()
 
+# A naive timestamp a century ahead: far from the warning window whatever the date of the run.
+_FAR_FUTURE_NAIVE = (datetime.now(timezone.utc) + timedelta(days=36500)).replace(tzinfo=None).isoformat()
+
 
 def _check(monkeypatch, value):
     monkeypatch.setenv("LINKEDIN_TOKEN_EXPIRES_AT", value)
-    state_mgr = MagicMock()
-    state_mgr.load_state.return_value = {}
-    with patch("scholarposter.cli._send_refresh_notification") as notify:
-        _check_linkedin_token_expiry(state_mgr, Path("/nonexistent/.env"))
-    return notify
+    alert = MagicMock()
+    _check_linkedin_token_expiry(alert)
+    return alert
 
 
 def test_naive_far_expiry_does_not_raise(monkeypatch):
-    assert not _check(monkeypatch, "2030-01-01T00:00:00").called
+    assert not _check(monkeypatch, _FAR_FUTURE_NAIVE).called
 
 
 def test_naive_past_expiry_warns(monkeypatch):
@@ -37,7 +38,7 @@ def test_bad_expiry_is_skipped(monkeypatch):
     assert not _check(monkeypatch, "not-a-date").called
 
 
-@pytest.mark.parametrize("value,shown", [("2030-01-01T00:00:00", True), ("not-a-date", False)])
+@pytest.mark.parametrize("value,shown", [(_FAR_FUTURE_NAIVE, True), ("not-a-date", False)])
 def test_status_with_naive_or_bad_expiry(tmp_path, monkeypatch, value, shown):
     monkeypatch.setenv("LINKEDIN_TOKEN_EXPIRES_AT", value)
     state_file = tmp_path / "state.json"
