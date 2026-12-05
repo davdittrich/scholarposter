@@ -14,6 +14,15 @@ from loguru import logger
 from scholarposter.models import BibliographyEntry, PlatformState
 
 
+def parse_utc(s: Any) -> Optional[datetime]:
+    """Parse an ISO timestamp; naive means UTC; bad or null gives None (caller sets the policy)."""
+    try:
+        dt = datetime.fromisoformat(s)
+    except (TypeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 class StateManager:
     def __init__(
         self,

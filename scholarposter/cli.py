@@ -1012,7 +1012,7 @@ def discover(
         help="Only show papers from YYYY-MM-DD onwards"),
     days: Optional[int] = typer.Option(None, "--days",
         help="[Deprecated] Look back N days — use --since instead"),
-    limit: int = typer.Option(10, "--limit", help="Max suggestions"),
+    limit: int = typer.Option(10, "--limit", min=1, max=100, help="Max suggestions"),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
     wide: bool = typer.Option(False, "--wide", help="Don't truncate titles"),
     email_digest: bool = typer.Option(False, "--email-digest",

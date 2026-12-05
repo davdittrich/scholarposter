@@ -231,7 +231,7 @@ before the `discover` command runs traversal.
 | `enabled` | `false` | Enable citation graph discovery |
 | `sources` | `["openalex"]` | Data sources for graph traversal |
 | `modes` | `["cited-by", "cites"]` | Traversal modes to run by default; valid values: `"cited-by"`, `"cites"`, `"co-cited"`, `"all"`. `"all"` runs all three modes. |
-| `limit` | `20` | Maximum number of candidates to return |
+| `limit` | `20` | Maximum number of candidates to return; range 1-100 (the OpenAlex page size). A larger value fails to load |
 | `digest_email` | (none) | Email address for discovery digests; required when `--email-digest` is passed to `discover` |
 | `digest_auto` | `false` | Send a digest email automatically on every `discover` run when results are non-empty. Requires `digest_email` to be set; logs a warning and skips if absent. |
 | `cache_ttl_hours` | `24` | Time-to-live for cached discovery results, in hours |
@@ -243,7 +243,7 @@ Controls the composite score used to rank candidates. Candidates with higher sco
 | Key | Default | Description |
 |-----|---------|-------------|
 | `oa_weight` | `1.2` | Multiplier applied to open-access papers in the composite score |
-| `recency_half_life_years` | `2.0` | Exponential decay half-life for the recency component, in years |
+| `recency_half_life_years` | `2.0` | Exponential decay half-life for the recency component, in years; must be greater than 0. A paper with an unknown year counts as one half-life old (recency 0.5) with citation velocity over one year |
 
 ---
 

@@ -14,9 +14,11 @@ def score(paper: CandidatePaper, config: DiscoveryRankingConfig) -> float:
     oa       = config.oa_weight if paper.is_oa else 1.0
     recency  = exp(-ln(2) * age_years / recency_half_life_years)
     """
-    velocity = paper.cited_by_count / max(1.0, paper.age_years)
+    # Unknown year is neutral: velocity over 1 year, recency 0.5.
+    age = config.recency_half_life_years if paper.year is None else paper.age_years
+    velocity = paper.cited_by_count / (1.0 if paper.year is None else max(1.0, age))
     oa = config.oa_weight if paper.is_oa else 1.0
-    recency = math.exp(-math.log(2) * paper.age_years / config.recency_half_life_years)
+    recency = math.exp(-math.log(2) * age / config.recency_half_life_years)
     return velocity * oa * recency
 
 

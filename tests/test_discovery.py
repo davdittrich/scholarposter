@@ -922,3 +922,36 @@ class TestCacheInternals:
             cache.set("10.1/x", {"v": 1}, ttl_hours=24)
         # Write completed despite lock release failure
         assert (tmp_path / "cache.json").exists()
+
+
+class TestDiscoveryTotality:
+    def test_half_life_zero_no_crash(self):
+        from pydantic import ValidationError
+        from scholarposter.config import DiscoveryRankingConfig
+        with pytest.raises(ValidationError):
+            DiscoveryRankingConfig(recency_half_life_years=0)
+
+    def test_limit_out_of_range_rejected(self):
+        from pydantic import ValidationError
+        for bad in (0, 101):
+            with pytest.raises(ValidationError):
+                DiscoveryConfig(limit=bad)
+
+    @respx.mock
+    def test_sixty_ids_batched(self):
+        from scholarposter.discovery.graph import co_cited
+        cfg = DiscoveryConfig(limit=100)
+        seed_work = _make_work(doi="10.1/s", openalex_id="W1")
+        refs = [f"https://openalex.org/W{i}" for i in range(1000, 1160)]
+        respx.get(f"{_BASE}/works/https://doi.org/10.1/s").mock(
+            return_value=httpx.Response(200, json=seed_work))
+        respx.get(f"{_BASE}/works").mock(return_value=httpx.Response(
+            200, json={"results": [{"id": "x", "referenced_works": refs}]}))
+        co_cited(["10.1/s"], cfg, _EMAIL, httpx.Client(), bibliography_dois=set())
+        for call in respx.calls:
+            q = call.request.url.params
+            if "per_page" in q:
+                assert int(q["per_page"]) <= 100
+            f = q.get("filter", "")
+            if f.startswith("ids.openalex:"):
+                assert len(f.split(":", 1)[1].split("|")) <= 100
