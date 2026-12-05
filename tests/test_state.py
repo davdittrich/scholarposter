@@ -585,3 +585,82 @@ def test_from_config_builds_every_path_and_option(tmp_path):
         tmp_path / "s.json", tmp_path / "c.json", tmp_path / "l.lock", tmp_path / "b.json")
     assert sm._audit_path == tmp_path / "audit.jsonl"
     assert (sm._audit_rotation_max_bytes, sm._audit_retention_days) == (2 * 1024 * 1024, 7)
+
+
+# ---------------------------------------------------------------------------
+# P-ATOM: every atomic write uses a unique temp file in the target dir
+# ---------------------------------------------------------------------------
+
+def test_concurrent_writes_use_distinct_temp(mgr, state_dir):
+    """Two saves must not share one temp path (a shared '<name>.tmp' lets writers clobber each other)."""
+    sources: list[Path] = []
+    real_replace, real_rename = os.replace, os.rename
+
+    def spy(real):
+        def inner(src, dst, *a, **k):
+            sources.append(Path(src))
+            return real(src, dst, *a, **k)
+        return inner
+
+    with patch("os.replace", spy(real_replace)), patch("os.rename", spy(real_rename)):
+        mgr.update_platform_state("bluesky", PlatformState(last_toot_id=1))
+        mgr.update_platform_state("bluesky", PlatformState(last_toot_id=2))
+
+    assert len(sources) == 2
+    assert sources[0] != sources[1]
+    assert all(s.parent == state_dir and s.name != "state.json.tmp" for s in sources)
+
+
+def _leftover_tmp_blocks_nothing(target: Path, write) -> None:
+    """A stale '<target>.tmp' (a directory cannot be opened as a file) must not stop the write."""
+    (target.parent / (target.name + ".tmp")).mkdir()
+    write()
+    assert target.is_file() and target.stat().st_mode & 0o777 == 0o600
+
+
+def test_state_write_ignores_leftover_tmp(mgr, state_dir):
+    _leftover_tmp_blocks_nothing(
+        state_dir / "state.json", lambda: mgr.update_platform_state("bluesky", PlatformState(last_toot_id=1)))
+
+
+def test_audit_prune_ignores_leftover_tmp(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    old = {"timestamp": (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()}
+    audit.write_text(json.dumps(old) + "\n" + json.dumps({"timestamp": datetime.now(timezone.utc).isoformat()}) + "\n")
+    mgr = StateManager(state_dir=tmp_path, audit_file=audit, audit_retention_days=30)
+
+    def run():
+        with mgr.lock():
+            assert mgr.prune_audit() == 1
+
+    _leftover_tmp_blocks_nothing(audit, run)
+
+
+def test_engagement_write_ignores_leftover_tmp(tmp_path):
+    from scholarposter.audit.engagement import _write_records_atomically
+    audit = tmp_path / "audit.jsonl"
+    _leftover_tmp_blocks_nothing(audit, lambda: _write_records_atomically(audit, [{"a": 1}]))
+
+
+def test_discovery_cache_write_ignores_leftover_tmp(tmp_path):
+    from scholarposter.discovery.cache import DiscoveryCache
+    path = tmp_path / "discovery_cache.json"
+    cache = DiscoveryCache(path)
+    _leftover_tmp_blocks_nothing(path, lambda: cache.set("k", {"v": 1}, ttl_hours=1))
+    assert cache.get("k") == {"v": 1}
+
+
+def test_auth_config_write_ignores_leftover_tmp(tmp_path):
+    from scholarposter.auth.cli import _update_config_toml
+    cfg = tmp_path / "config.toml"
+    _leftover_tmp_blocks_nothing(cfg, lambda: _update_config_toml(cfg, "https://m.example", "cred"))
+
+
+def test_config_update_write_ignores_leftover_tmp(tmp_path):
+    from typer.testing import CliRunner
+    from scholarposter.cli import app
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[mastodon]\ninstance = "https://mastodon.social"\ncredentials_file = "c"\n')
+    _leftover_tmp_blocks_nothing(
+        cfg, lambda: CliRunner().invoke(app, ["config-update", "--config", str(cfg)], catch_exceptions=False))
+    assert "config-update" in cfg.read_text()

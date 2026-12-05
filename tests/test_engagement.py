@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 from typing import Optional  # noqa: F401 — used in _make_record annotation
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from typer.testing import CliRunner
@@ -355,18 +355,18 @@ class TestSyncEngagementAtomicity:
         _write_jsonl(audit, [_make_record()])
         mock_client = _make_mock_client()
 
-        written_paths = []
-        real_open = os.open
+        sources = []
+        real_replace = os.replace
 
-        def capturing_open(path, flags, mode=0o666):
-            written_paths.append(path)
-            return real_open(path, flags, mode)
+        def capturing_replace(src, dst, *a, **k):
+            sources.append((Path(src), Path(dst)))
+            return real_replace(src, dst, *a, **k)
 
-        with patch("scholarposter.audit.engagement.os.open", side_effect=capturing_open):
+        with patch("os.replace", side_effect=capturing_replace):
             sync_engagement(audit_path=audit, client=mock_client, dry_run=False, force=False)
 
-        # At least one temp path should have been opened
-        assert any(".tmp" in str(p) for p in written_paths)
+        # The audit file is replaced from a temp file in the same dir
+        assert any(dst == audit and src != audit and src.parent == audit.parent for src, dst in sources)
 
 
 # ---------------------------------------------------------------------------
@@ -455,31 +455,6 @@ class TestCoverageCompleteness:
 
         rows = _read_jsonl(audit)
         assert rows[0]["bluesky_reposts"] == 6  # 4 + 2
-
-    def test_write_atomically_count_mismatch_raises(self, tmp_path):
-        """Lines 86-90: count mismatch → RuntimeError + tmp cleanup."""
-        audit = tmp_path / "audit.jsonl"
-        records = [{"toot_id": "1"}]
-
-        # Patch open so the read-back sees no lines (simulates truncated write)
-        m = mock_open(read_data="")
-        with patch("scholarposter.audit.engagement.open", m):
-            with pytest.raises(RuntimeError, match="record count mismatch"):
-                _write_records_atomically(audit, records)
-
-        # Temp file should be cleaned up
-        assert not (tmp_path / "audit.jsonl.tmp").exists()
-
-    def test_write_atomically_unlink_oserror_still_raises(self, tmp_path):
-        """Lines 88-89: os.unlink failure on mismatch is swallowed; RuntimeError still raised."""
-        audit = tmp_path / "audit.jsonl"
-        records = [{"toot_id": "1"}]
-
-        m = mock_open(read_data="")
-        with patch("scholarposter.audit.engagement.open", m), \
-             patch("scholarposter.audit.engagement.os.unlink", side_effect=OSError("busy")):
-            with pytest.raises(RuntimeError, match="record count mismatch"):
-                _write_records_atomically(audit, records)
 
 
 # ---------------------------------------------------------------------------

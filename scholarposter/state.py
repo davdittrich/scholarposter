@@ -4,6 +4,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta, date
 from pathlib import Path
@@ -13,6 +14,25 @@ from loguru import logger
 
 from scholarposter.enrichment.doi import normalize_doi
 from scholarposter.models import BibliographyEntry, PlatformState
+
+
+def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Replace path with data atomically: unique temp file in the target dir, fsync, os.replace."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def parse_utc(s: Any) -> Optional[datetime]:
@@ -269,7 +289,10 @@ class StateManager:
         ]
         pruned = len(records) - len(kept)
         if pruned > 0:
-            self._atomic_write_jsonl(self._audit_path, kept)
+            atomic_write(
+                self._audit_path,
+                "".join((r if isinstance(r, str) else json.dumps(r, default=str)) + "\n" for r in kept).encode("utf-8"),
+            )
             logger.info("Pruned {} audit record(s) older than {} days.", pruned, self._audit_retention_days)
         return pruned
 
@@ -309,31 +332,4 @@ class StateManager:
     # -------------------------------------------------------------------------
 
     def _atomic_write(self, path: Path, data: dict[str, Any] | list[Any]) -> None:
-        tmp_path = path.with_suffix(path.suffix + ".tmp")
-        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, indent=2, default=str)
-            os.rename(tmp_path, path)
-        except BaseException:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-            raise
-
-    def _atomic_write_jsonl(self, path: Path, records: list[dict | str]) -> None:
-        """Write records as JSON-lines atomically (temp file + os.rename, 0o600). A str record is a raw line."""
-        tmp_path = path.with_name(path.name + ".tmp")
-        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            with os.fdopen(fd, "w") as f:
-                for rec in records:
-                    f.write((rec if isinstance(rec, str) else json.dumps(rec, default=str)) + "\n")
-            os.rename(str(tmp_path), str(path))
-        except BaseException:
-            try:
-                os.unlink(str(tmp_path))
-            except OSError:
-                pass
-            raise
+        atomic_write(path, json.dumps(data, indent=2, default=str).encode("utf-8"))

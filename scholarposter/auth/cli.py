@@ -22,7 +22,7 @@ from scholarposter.auth.oauth import exchange_code, fetch_member_urn
 from scholarposter.config import load_config
 from scholarposter.env_writer import read_env, write_env
 from scholarposter.models import PlatformState
-from scholarposter.state import StateManager
+from scholarposter.state import StateManager, atomic_write
 
 auth_app = typer.Typer(help="Authentication management.")
 
@@ -237,13 +237,4 @@ def _update_config_toml(config_path: Path, instance: str, credentials_file: str)
     data["mastodon"]["instance"] = instance
     data["mastodon"]["credentials_file"] = credentials_file
 
-    # Atomic write
-    tmp = resolved.parent / (resolved.name + ".tmp")
-    fd = os.open(str(tmp), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            tomli_w.dump(data, f)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
-    os.rename(str(tmp), str(resolved))
+    atomic_write(resolved, tomli_w.dumps(data).encode("utf-8"))
