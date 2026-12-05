@@ -466,6 +466,26 @@ class TestDiscoveryConfig:
         assert cfg.discovery.ranking.oa_weight == 2.0
         assert cfg.discovery.ranking.recency_half_life_years == 3.0
 
+    def test_limit_above_100_clamps_with_warning(self, tmp_path):
+        from loguru import logger
+        p = tmp_path / "config.toml"
+        p.write_text(
+            '[mastodon]\ninstance = "https://x.social"\ncredentials_file = "c.secret"\n'
+            "[discovery]\nlimit = 200\n"
+        )
+        messages = []
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            cfg = load_config(p)
+        finally:
+            logger.remove(lid)
+        assert cfg.discovery.limit == 100
+        assert any("limit" in m and "200" in m for m in messages)
+
+    def test_half_life_zero_still_rejected(self):
+        with pytest.raises(Exception):
+            DiscoveryRankingConfig(recency_half_life_years=0)
+
     def test_toml_without_discovery_section_uses_defaults(self, minimal_config_file):
         cfg = load_config(minimal_config_file)
         assert cfg.discovery.enabled is False

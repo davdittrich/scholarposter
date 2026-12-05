@@ -1,6 +1,7 @@
 """Authentication CLI commands: scholarposter auth linkedin | mastodon."""
 from __future__ import annotations
 
+import functools
 import os
 import secrets
 import urllib.parse
@@ -8,7 +9,7 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import httpx
+import click
 import typer
 
 from scholarposter.auth.callback import (
@@ -44,6 +45,20 @@ def _short(e: Exception) -> str:
     return e.message if isinstance(e, OAuthError) else type(e).__name__
 
 
+def _boundary(fn):
+    """Command error boundary: any unexpected error becomes `Error: ...`, exit 2."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (typer.Exit, click.exceptions.Exit, click.exceptions.Abort, click.ClickException):
+            raise  # SystemExit and KeyboardInterrupt are not Exception
+        except Exception as e:
+            typer.echo(f"Error: {_short(e)}", err=True)
+            raise typer.Exit(code=2)
+    return wrapper
+
+
 def _expiry_iso(expires_in_seconds: int) -> str:
     """Convert expires_in seconds to an ISO 8601 timestamp."""
     return (datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds)).isoformat()
@@ -55,6 +70,7 @@ def _expiry_date(expires_in_seconds: int) -> str:
 
 
 @auth_app.command()
+@_boundary
 def linkedin(
     config: Path = typer.Option("config.toml", help="Path to config file"),
     port: int = typer.Option(8080, help="Local callback server port"),
@@ -81,49 +97,45 @@ def linkedin(
         f"&state={state}"
     )
 
+    if is_headless():
+        typer.echo(f"\nOpen this URL in your browser:\n\n  {auth_url}\n")
+        code = wait_for_callback_headless(expected_state=state)
+    else:
+        typer.echo(f"\nAuthorization URL (also opening in browser):\n\n  {auth_url}\n")
+        webbrowser.open(auth_url)
+        code = wait_for_callback_desktop(port=port, expected_state=state)
+
+    # FR-56: exchange code
+    tokens = exchange_code(code, redirect_uri, client_id, client_secret)
+
+    # FR-57: fetch URN
+    urn = fetch_member_urn(tokens["access_token"])
+
+    # FR-58: write to .env
+    write_env(env_path, {
+        "LINKEDIN_ACCESS_TOKEN": tokens["access_token"],
+        "LINKEDIN_OWNER_URN": urn,
+        "LINKEDIN_TOKEN_EXPIRES_AT": _expiry_iso(tokens["expires_in"]),
+    })
+
+    # FR-61: reset auth state on successful re-auth (the token is already saved above)
     try:
-        if is_headless():
-            typer.echo(f"\nOpen this URL in your browser:\n\n  {auth_url}\n")
-            code = wait_for_callback_headless(expected_state=state)
-        else:
-            typer.echo(f"\nAuthorization URL (also opening in browser):\n\n  {auth_url}\n")
-            webbrowser.open(auth_url)
-            code = wait_for_callback_desktop(port=port, expected_state=state)
-
-        # FR-56: exchange code
-        tokens = exchange_code(code, redirect_uri, client_id, client_secret)
-
-        # FR-57: fetch URN
-        urn = fetch_member_urn(tokens["access_token"])
-
-        # FR-58: write to .env
-        write_env(env_path, {
-            "LINKEDIN_ACCESS_TOKEN": tokens["access_token"],
-            "LINKEDIN_OWNER_URN": urn,
-            "LINKEDIN_TOKEN_EXPIRES_AT": _expiry_iso(tokens["expires_in"]),
-        })
-
-        # FR-61: reset auth state on successful re-auth (the token is already saved above)
-        try:
-            cfg = load_config(config)
-        except Exception as e:
-            typer.echo(f"Error: credentials saved to .env, but config could not be loaded: {_short(e)}", err=True)
-            raise typer.Exit(code=2)
-        state_mgr = StateManager.from_config(cfg, config.parent.resolve())
-        with state_mgr.lock():
-            state_mgr.update_platform_state("linkedin", PlatformState(
-                auth_status="normal",
-                refresh_warning_last_sent=None,
-            ))
-
-        typer.echo(f"LinkedIn authorized. Token expires {_expiry_date(tokens['expires_in'])}. Credentials saved to .env.")
-
-    except (OAuthError, httpx.HTTPError, KeyError) as e:
-        typer.echo(f"Error: {_short(e)}", err=True)
+        cfg = load_config(config)
+    except Exception as e:
+        typer.echo(f"Error: credentials saved to .env, but config could not be loaded: {_short(e)}", err=True)
         raise typer.Exit(code=2)
+    state_mgr = StateManager.from_config(cfg, config.parent.resolve())
+    with state_mgr.lock():
+        state_mgr.update_platform_state("linkedin", PlatformState(
+            auth_status="normal",
+            refresh_warning_last_sent=None,
+        ))
+
+    typer.echo(f"LinkedIn authorized. Token expires {_expiry_date(tokens['expires_in'])}. Credentials saved to .env.")
 
 
 @auth_app.command(name="mastodon")
+@_boundary
 def mastodon_auth(
     config: Path = typer.Option("config.toml", help="Path to config file"),
     port: int = typer.Option(8080, help="Local callback server port (desktop mode)"),
@@ -181,7 +193,7 @@ def mastodon_auth(
         )
         os.chmod(client_cred, 0o600)
     except Exception as e:
-        typer.echo(f"Could not reach {instance}. Check the URL and try again.\n  Detail: {e}", err=True)
+        typer.echo(f"Could not reach {instance}. Check the URL and try again. ({_short(e)})", err=True)
         raise typer.Exit(code=2)
 
     # FR-68: OAuth code flow
@@ -200,7 +212,7 @@ def mastodon_auth(
             webbrowser.open(auth_url)
             auth_code = wait_for_callback_desktop(port=port, expected_state=state)
     except OAuthError as e:
-        typer.echo(f"Error: {e.message}", err=True)
+        typer.echo(f"Error: {_short(e)}", err=True)
         raise typer.Exit(code=e.exit_code)
 
     # Exchange code for token
@@ -208,7 +220,7 @@ def mastodon_auth(
         mastodon.log_in(code=auth_code, redirect_uri=redirect_uri, scopes=["read"], to_file=str(user_cred))
         os.chmod(user_cred, 0o600)
     except Exception as e:
-        typer.echo(f"Token exchange failed: {e}", err=True)
+        typer.echo(f"Token exchange failed: {_short(e)}", err=True)
         raise typer.Exit(code=2)
 
     # FR-69: store instance in .env (no password needed)

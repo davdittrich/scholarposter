@@ -167,6 +167,61 @@ class TestAuthMastodonErrors:
         assert result.exit_code == 2
         assert "Token exchange failed" in result.output
 
+    def test_token_exchange_error_prints_no_raw_text(self, tmp_path):
+        config = tmp_path / "config.toml"
+        config.write_text("")
+
+        MockMastodon, mock_instance = _mock_mastodon_class(tmp_path)
+        mock_instance.log_in = MagicMock(side_effect=RuntimeError("https://x/?token=SECRET-TOKEN"))
+
+        with (
+            patch("mastodon.Mastodon", MockMastodon),
+            patch("scholarposter.auth.cli.is_headless", return_value=True),
+        ):
+            result = runner.invoke(auth_app, [
+                "mastodon", "--config", str(config),
+            ], input="https://test.social\ny\noob_code\n")
+
+        assert result.exit_code == 2
+        assert "SECRET-TOKEN" not in result.output
+
+    def test_unexpected_error_at_boundary_exits_2_short(self, tmp_path):
+        config = tmp_path / "config.toml"
+        config.write_text("")
+
+        MockMastodon, mock_instance = _mock_mastodon_class(tmp_path)
+        mock_instance.auth_request_url.side_effect = ValueError("SECRET-TOKEN")
+
+        with (
+            patch("mastodon.Mastodon", MockMastodon),
+            patch("scholarposter.auth.cli.is_headless", return_value=True),
+        ):
+            result = runner.invoke(auth_app, [
+                "mastodon", "--config", str(config),
+            ], input="https://test.social\ny\n")
+
+        assert result.exit_code == 2
+        assert "SECRET-TOKEN" not in result.output
+        assert "Error:" in result.output
+
+    def test_typer_exit_keeps_its_own_code(self, tmp_path):
+        config = tmp_path / "config.toml"
+        config.write_text("")
+
+        MockMastodon, _ = _mock_mastodon_class(tmp_path)
+        (tmp_path / ".env").write_text("MASTODON_INSTANCE=https://test.social\n")
+
+        with (
+            patch("mastodon.Mastodon", MockMastodon),
+            patch("scholarposter.auth.cli.is_headless", return_value=True),
+            patch("scholarposter.auth.cli.write_env", side_effect=__import__("typer").Exit(code=7)),
+        ):
+            result = runner.invoke(auth_app, [
+                "mastodon", "--config", str(config),
+            ], input="oob_code\n")
+
+        assert result.exit_code == 7
+
 
 class TestConfigTomlUpdate:
     def test_updates_mastodon_section(self, tmp_path):

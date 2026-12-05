@@ -9,6 +9,7 @@
 *   **One lock file.** `scholarposter.lock` now guards `sync-engagement` too. The `audit.lock` file is gone. Delete it by hand.
 *   **Corrupt `bibliography.json`.** A corrupt file now stops the commands that read it. The file is kept as `bibliography.json.bak`. Fix or remove the `.bak` file, then run the command again.
 *   **`install.sh`.** The script no longer edits your shell rc file. It prints the `PATH` line for you to add.
+*   **`discovery.limit`.** A value above 100 now loads as 100 and logs a warning, so an old config still loads. `auth linkedin` and `auth mastodon` now print a short `Error: ...` line and exit 2 on any unexpected error.
 *   **Removed settings.** `audit.min_report_sample`, `discovery.sources` and `refresh_failure_count` in `state.json` did nothing. Old config files with these keys still load.
 
 ### Fixed

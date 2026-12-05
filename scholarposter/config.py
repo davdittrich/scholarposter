@@ -231,6 +231,15 @@ class DiscoveryConfig(BaseModel):
     cache_ttl_hours: int = 24
     ranking: DiscoveryRankingConfig = DiscoveryRankingConfig()
 
+    @field_validator("limit", mode="before")
+    @classmethod
+    def _clamp_limit(cls, v: Any) -> Any:
+        # Old configs may hold limit > 100; load them instead of failing.
+        if isinstance(v, int) and not isinstance(v, bool) and v > 100:
+            logger.warning(f"Config: discovery.limit = {v} is above 100 (OpenAlex page size); using 100")
+            return 100
+        return v
+
     @model_validator(mode="after")
     def _validate_digest_email(self) -> "DiscoveryConfig":
         if self.digest_email is not None and ("\r" in self.digest_email or "\n" in self.digest_email):
