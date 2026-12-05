@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -18,15 +19,18 @@ from scholarposter.filters import apply_hashtag_rules
 from scholarposter.models import PostResult, PostStatus, UnifiedPost
 
 # Byte-indexed parsing (byte positions matter for AT Protocol facets)
+# The lookbehind rejects a word or UTF-8 byte before the "@" / "http" (emails, "p#frag").
 _MENTION_RE = re.compile(
-    rb"[$|\W](@([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)"
+    rb"(?<![\w\x80-\xff])(@([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)"
 )
 _URL_RE = re.compile(
-    rb"(https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*[-a-zA-Z0-9@%_\+~#//=])?)"
+    rb"(?<![\w\x80-\xff])(https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*[-a-zA-Z0-9@%_\+~#//=])?)"
 )
-_TAG_RE = re.compile(rb"#(\S+)")
+_TAG_RE = re.compile(rb"(?<!\S)#(\S+)")
 
 MAX_GRAPHEMES = 300
+MAX_BYTES = 3000       # AT Protocol post text limit, in UTF-8 bytes
+MAX_TAG_CHARS = 64
 _BRAND_SYMBOL = "⚗️"   # U+2697 + U+FE0F — 6 bytes UTF-8, 1 grapheme
 _BRAND_URL = "https://github.com/davdittrich/scholarposter"
 _SOURCE_SYMBOL = "🦣"
@@ -100,10 +104,18 @@ def parse_tags(text: str) -> list[dict[str, Any]]:
     spans = []
     text_bytes = text.encode("utf-8")
     for t in _TAG_RE.finditer(text_bytes):
+        tag = t.group(1).decode("utf-8")
+        while tag and unicodedata.category(tag[-1]).startswith("P"):
+            tag = tag[:-1]
+        # AT Protocol reference: a tag needs one char that is neither digit nor punctuation
+        if len(tag) > MAX_TAG_CHARS or not any(
+            not c.isdigit() and not unicodedata.category(c).startswith("P") for c in tag
+        ):
+            continue
         spans.append({
             "start": t.start(1) - 1,
-            "end": t.end(1),
-            "tag": t.group(1).decode("utf-8"),
+            "end": t.start(1) + len(tag.encode("utf-8")),
+            "tag": tag,
         })
     return spans
 
@@ -113,13 +125,27 @@ def _grapheme_len(text: str) -> int:
     return _grapheme_mod.length(text)
 
 
+def _fits(text: str, max_graphemes: int, max_bytes: int = MAX_BYTES) -> bool:
+    return _grapheme_len(text) <= max_graphemes and len(text.encode("utf-8")) <= max_bytes
+
+
+def _truncate(text: str, max_graphemes: int, max_bytes: int = MAX_BYTES) -> str:
+    """Cut to max_graphemes, then drop whole graphemes until it fits max_bytes."""
+    text = _grapheme_mod.slice(text, 0, max_graphemes)
+    n = _grapheme_len(text)
+    while len(text.encode("utf-8")) > max_bytes:
+        n -= 1
+        text = _grapheme_mod.slice(text, 0, n)
+    return text
+
+
 def chunk_text(text: str, max_graphemes: int = MAX_GRAPHEMES) -> list[str]:
     """Split text into chunks that fit within max_graphemes.
 
     Adds 'n/total' suffix to each chunk when splitting into a thread.
     Does not break within words.
     """
-    if _grapheme_len(text) <= max_graphemes:
+    if _fits(text, max_graphemes):
         return [text]
 
     # Split on word boundaries
@@ -130,7 +156,7 @@ def chunk_text(text: str, max_graphemes: int = MAX_GRAPHEMES) -> list[str]:
     for word in words:
         test = " ".join(current + [word]) if current else word
         # Reserve space for thread suffix like " 1/5"
-        if _grapheme_len(test) > max_graphemes - 6:
+        if not _fits(test, max_graphemes - 6, MAX_BYTES - 8):
             if current:
                 chunks.append(" ".join(current))
                 current = [word]
@@ -151,8 +177,8 @@ def chunk_text(text: str, max_graphemes: int = MAX_GRAPHEMES) -> list[str]:
             suffix = f" {i + 1}/{total}"
             # Truncate chunk if needed to fit suffix
             room = max_graphemes - _grapheme_len(suffix)
-            if _grapheme_len(chunk) > room:
-                truncated = _grapheme_mod.slice(chunk, 0, room)
+            if not _fits(chunk, room, MAX_BYTES - len(suffix)):
+                truncated = _truncate(chunk, room, MAX_BYTES - len(suffix))
                 # Word-boundary truncation
                 last_space = truncated.rfind(" ")
                 if last_space > 0:
@@ -162,8 +188,8 @@ def chunk_text(text: str, max_graphemes: int = MAX_GRAPHEMES) -> list[str]:
         return suffixed
 
     # Handle single chunk exceeding limit (e.g., very long URL with no spaces)
-    if total == 1 and _grapheme_len(chunks[0]) > max_graphemes:
-        chunks[0] = _grapheme_mod.slice(chunks[0], 0, max_graphemes)
+    if total == 1 and not _fits(chunks[0], max_graphemes):
+        chunks[0] = _truncate(chunks[0], max_graphemes)
 
     return chunks
 
@@ -183,12 +209,12 @@ def _append_brand(chunks: list[str], include_source: bool = True) -> tuple[list[
     # Try both symbols first
     if include_source:
         full_suffix = f" {_SOURCE_SYMBOL} {_BRAND_SYMBOL}"
-        if _grapheme_len(last) + _grapheme_len(full_suffix) <= MAX_GRAPHEMES:
+        if _fits(last + full_suffix, MAX_GRAPHEMES):
             return chunks[:-1] + [last + full_suffix], True, True
 
     # Fallback: try just brand
     brand_suffix = f" {_BRAND_SYMBOL}"
-    if _grapheme_len(last) + _grapheme_len(brand_suffix) <= MAX_GRAPHEMES:
+    if _fits(last + brand_suffix, MAX_GRAPHEMES):
         return chunks[:-1] + [last + brand_suffix], True, False
 
     return chunks, False, False
@@ -283,49 +309,49 @@ class BlueskyAdapter(BaseAdapter):
         posted_uris: list[str] = []
 
         for i, chunk in enumerate(chunks):
-            facets = _build_facets(chunk, self._client)
-
-            if i == len(chunks) - 1:
-                chunk_bytes = chunk.encode("utf-8")
-                if source_appended:
-                    symbol_bytes = _SOURCE_SYMBOL.encode("utf-8")
-                    byte_start = chunk_bytes.rfind(symbol_bytes)
-                    byte_end = byte_start + len(symbol_bytes)
-                    facets.append(models.AppBskyRichtextFacet.Main(
-                        index=models.AppBskyRichtextFacet.ByteSlice(
-                            byte_start=byte_start, byte_end=byte_end,
-                        ),
-                        features=[models.AppBskyRichtextFacet.Link(uri=unified_post.source_url)],
-                    ))
-                if brand_appended:
-                    symbol_bytes = _BRAND_SYMBOL.encode("utf-8")
-                    byte_start = chunk_bytes.rfind(symbol_bytes)
-                    byte_end = byte_start + len(symbol_bytes)
-                    facets.append(models.AppBskyRichtextFacet.Main(
-                        index=models.AppBskyRichtextFacet.ByteSlice(
-                            byte_start=byte_start, byte_end=byte_end,
-                        ),
-                        features=[models.AppBskyRichtextFacet.Link(uri=_BRAND_URL)],
-                    ))
-
-            if i == 0 and unified_post.media:
-                embed = self._build_image_embed(unified_post)
-                promoted_link = post_best_link  # Promote to next chunk
-            else:
-                selected = _select_best_link(unified_post.links, used_urls, chunk, promoted_link)
-                embed = self._build_link_embed(selected)
-                if selected:
-                    used_urls.add(selected.resolved_url or selected.original_url)
-                promoted_link = None
-
-            reply = None
-            if i > 0 and root_ref and parent_ref:
-                reply = models.AppBskyFeedPost.ReplyRef(
-                    root=root_ref,
-                    parent=parent_ref,
-                )
-
             try:
+                facets = _build_facets(chunk, self._client)
+
+                if i == len(chunks) - 1:
+                    chunk_bytes = chunk.encode("utf-8")
+                    if source_appended:
+                        symbol_bytes = _SOURCE_SYMBOL.encode("utf-8")
+                        byte_start = chunk_bytes.rfind(symbol_bytes)
+                        byte_end = byte_start + len(symbol_bytes)
+                        facets.append(models.AppBskyRichtextFacet.Main(
+                            index=models.AppBskyRichtextFacet.ByteSlice(
+                                byte_start=byte_start, byte_end=byte_end,
+                            ),
+                            features=[models.AppBskyRichtextFacet.Link(uri=unified_post.source_url)],
+                        ))
+                    if brand_appended:
+                        symbol_bytes = _BRAND_SYMBOL.encode("utf-8")
+                        byte_start = chunk_bytes.rfind(symbol_bytes)
+                        byte_end = byte_start + len(symbol_bytes)
+                        facets.append(models.AppBskyRichtextFacet.Main(
+                            index=models.AppBskyRichtextFacet.ByteSlice(
+                                byte_start=byte_start, byte_end=byte_end,
+                            ),
+                            features=[models.AppBskyRichtextFacet.Link(uri=_BRAND_URL)],
+                        ))
+
+                if i == 0 and unified_post.media:
+                    embed = self._build_image_embed(unified_post)
+                    promoted_link = post_best_link  # Promote to next chunk
+                else:
+                    selected = _select_best_link(unified_post.links, used_urls, chunk, promoted_link)
+                    embed = self._build_link_embed(selected)
+                    if selected:
+                        used_urls.add(selected.resolved_url or selected.original_url)
+                    promoted_link = None
+
+                reply = None
+                if i > 0 and root_ref and parent_ref:
+                    reply = models.AppBskyFeedPost.ReplyRef(
+                        root=root_ref,
+                        parent=parent_ref,
+                    )
+
                 record = models.AppBskyFeedPost.Record(
                     created_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                     text=chunk,
