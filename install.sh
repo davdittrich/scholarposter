@@ -42,7 +42,6 @@ else
 fi
 
 cp "$SOURCE_DIR/pyproject.toml"      "$DEST_DIR/pyproject.toml"
-cp "$SOURCE_DIR/config.toml.example" "$DEST_DIR/config.toml.example"
 cp "$SOURCE_DIR/.env.example"        "$DEST_DIR/.env.example"
 
 # Copy docs (the install banner references them)
@@ -64,7 +63,7 @@ fi
 
 # ── Install package ────────────────────────────────────────────────────────────
 echo "  Installing dependencies (this may take a minute)..."
-"$VENV/bin/pip" install --upgrade --quiet -e "$DEST_DIR"
+"$VENV/bin/pip" install --quiet -e "$DEST_DIR"
 # The extractive backend needs the nltk tokenizer data; pip does not install it.
 "$VENV/bin/python" -m nltk.downloader -q -d "$VENV/nltk_data" punkt_tab
 
@@ -75,64 +74,33 @@ ln -sf "$VENV/bin/scholarposter" "$SYMLINK_DIR/scholarposter"
 echo "  Symlinked scholarposter → $SYMLINK_DIR/scholarposter"
 
 if [[ ":$PATH:" != *":$SYMLINK_DIR:"* ]]; then
-    # Detect shell rc file and appropriate syntax
-    SHELL_RC=""
-    EXPORT_LINE=""
+    # The installer never edits a shell rc file: print the line for the user.
     case "$(basename "${SHELL:-bash}")" in
-        zsh)
-            SHELL_RC="$HOME/.zshrc"
-            EXPORT_LINE='export PATH="$HOME/.local/bin:$PATH"'
-            ;;
-        bash)
-            SHELL_RC="$HOME/.bashrc"
-            EXPORT_LINE='export PATH="$HOME/.local/bin:$PATH"'
-            ;;
-        fish)
-            SHELL_RC="$HOME/.config/fish/config.fish"
-            EXPORT_LINE='set -gx PATH $HOME/.local/bin $PATH'
-            ;;
-        *)
-            echo "  ⚠  Unknown shell '${SHELL:-}'. Add ~/.local/bin to your PATH manually:"
-            echo "       export PATH=\"\$HOME/.local/bin:\$PATH\""
-            ;;
+        fish) EXPORT_LINE='set -gx PATH $HOME/.local/bin $PATH' ;;
+        *)    EXPORT_LINE='export PATH="$HOME/.local/bin:$PATH"' ;;
     esac
-
-    if [[ -n "$SHELL_RC" ]]; then
-        if [[ ! -f "$SHELL_RC" ]]; then
-            # Create parent dir + rc file if missing (e.g., fresh fish: ~/.config/fish/ may not exist)
-            mkdir -p "$(dirname "$SHELL_RC")"
-            touch "$SHELL_RC"
-        fi
-        if ! grep -qF '.local/bin' "$SHELL_RC"; then
-            echo "" >> "$SHELL_RC"
-            echo "# Added by scholarposter installer" >> "$SHELL_RC"
-            echo "$EXPORT_LINE" >> "$SHELL_RC"
-            echo "  Added ~/.local/bin to PATH in $SHELL_RC"
-        fi
-    fi
-
+    echo "  ~/.local/bin is not on your PATH. Add this line to your shell rc file:"
+    echo "       $EXPORT_LINE"
     export PATH="$SYMLINK_DIR:$PATH"
-    echo "  Open a new terminal for PATH changes to take effect."
 fi
 
 # ── Scaffold config files (never overwrite) ────────────────────────────────────
 if [[ ! -f "$DEST_DIR/config.toml" ]]; then
-    cp "$DEST_DIR/config.toml.example" "$DEST_DIR/config.toml"
+    (umask 077; cp "$SOURCE_DIR/scholarposter/data/config.example.toml" "$DEST_DIR/config.toml")
     echo "  Created config.toml from example."
 else
     echo "  config.toml already exists — not overwritten."
 fi
 
 if [[ ! -f "$DEST_DIR/.env" ]]; then
-    cp "$DEST_DIR/.env.example" "$DEST_DIR/.env"
+    (umask 077; cp "$DEST_DIR/.env.example" "$DEST_DIR/.env")
     echo "  Created .env from example."
 else
     echo "  .env already exists — not overwritten."
 fi
 
 # ── Secure permissions ─────────────────────────────────────────────────────────
-chmod 600 "$DEST_DIR/config.toml" "$DEST_DIR/.env"
-# Secure any credential files if present
+# config.toml and .env are created 0600 above (umask 077). Secure credential files:
 find "$DEST_DIR" -maxdepth 1 -name "*.secret" -exec chmod 600 {} \;
 
 # ── Next-steps banner ──────────────────────────────────────────────────────────
@@ -163,5 +131,5 @@ Next steps:
   6. Add to cron (crontab -e):
        */30 * * * * $SYMLINK_DIR/scholarposter run --config $DEST_DIR/config.toml >> $DEST_DIR/scholarposter.cron.log 2>&1
 
-To upgrade: re-run this script with the same DEST_DIR.
+To reinstall after a source update: re-run this script with the same DEST_DIR.
 EOF

@@ -1,7 +1,8 @@
 # Configuration Reference
 
 All settings live in `config.toml` ([TOML](https://toml.io/) format). Copy
-`config.toml.example` and edit to match your setup.
+`scholarposter/data/config.example.toml` (`install.sh` does this for you) and edit
+to match your setup.
 
 ---
 
@@ -130,6 +131,18 @@ Backends are tried in list order; the first non-empty result wins. An old
 | Key | Default | Description |
 |-----|---------|-------------|
 | `enabled` | `true` | Skip the PDF download stage for PDF links when Crossref already provides an abstract. Reduces bandwidth for papers whose DOI metadata is sufficient for summarization. |
+
+## `[enrichment.thumbnail_fallback]`
+
+Optional. The packaged example holds it as a commented block.
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `enabled` | `true` | Draw a plain card when a link has no image |
+| `width` | `1200` | Card width in pixels |
+| `height` | `627` | Card height in pixels |
+| `background_color` | `"#0A66C2"` | Card background color |
+| `text_color` | `"#ffffff"` | Card text color |
 
 ---
 
