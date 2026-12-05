@@ -225,7 +225,7 @@ class TestSetWatermarkTootId:
         with patch("scholarposter.cli.load_config") as mock_cfg, \
              patch("scholarposter.cli.StateManager") as mock_sm_cls:
             mock_cfg.return_value.state.state_file = "state.json"
-            mock_sm_cls.return_value = sm
+            mock_sm_cls.from_config.return_value = sm
             args = ["set-watermark", "--config", str(cfg_file),
                     "--toot-id", "113456789012345678"] + list(extra_args)
             result = runner.invoke(app, args, input=input_str)
@@ -259,7 +259,7 @@ class TestSetWatermarkTootId:
         with patch("scholarposter.cli.load_config") as mock_cfg, \
              patch("scholarposter.cli.StateManager") as mock_sm_cls:
             mock_cfg.return_value.state.state_file = "state.json"
-            mock_sm_cls.return_value = sm
+            mock_sm_cls.from_config.return_value = sm
             runner.invoke(app, [
                 "set-watermark", "--config", str(cfg_file),
                 "--toot-id", "123", "--platform", "bluesky", "--yes"
@@ -282,7 +282,7 @@ class TestSetWatermarkTootId:
              patch("scholarposter.cli.StateManager") as mock_sm_cls, \
              patch.object(sm, "acquire_lock", wraps=sm.acquire_lock) as spy_lock:
             mock_cfg.return_value.state.state_file = "state.json"
-            mock_sm_cls.return_value = sm
+            mock_sm_cls.from_config.return_value = sm
             runner.invoke(app, [
                 "set-watermark", "--config", str(cfg_file),
                 "--toot-id", "123", "--platform", "bluesky", "--dry-run"
@@ -313,7 +313,7 @@ class TestSetWatermarkTootId:
              patch("scholarposter.cli.StateManager") as mock_sm_cls, \
              patch.object(sm, "acquire_lock", return_value=False):
             mock_cfg.return_value.state.state_file = "state.json"
-            mock_sm_cls.return_value = sm
+            mock_sm_cls.from_config.return_value = sm
             result = runner.invoke(app, [
                 "set-watermark", "--config", str(cfg_file),
                 "--toot-id", "123", "--platform", "bluesky", "--yes"
@@ -333,7 +333,7 @@ class TestSetWatermarkTootUrl:
         with patch("scholarposter.cli.load_config") as mock_cfg, \
              patch("scholarposter.cli.StateManager") as mock_sm_cls:
             mock_cfg.return_value.state.state_file = "state.json"
-            mock_sm_cls.return_value = sm
+            mock_sm_cls.from_config.return_value = sm
             args = ["set-watermark", "--config", str(cfg_file),
                     "--toot-url", url, "--yes"] + list(extra_args)
             result = runner.invoke(app, args)
@@ -382,7 +382,7 @@ class TestSetWatermarkDate:
              patch("scholarposter.cli.StateManager") as mock_sm_cls, \
              patch("scholarposter.cli._build_mastodon_client", return_value=mastodon):
             mock_cfg.return_value.state.state_file = "state.json"
-            mock_sm_cls.return_value = sm
+            mock_sm_cls.from_config.return_value = sm
             args = ["set-watermark", "--config", str(cfg_file),
                     "--date", date_str] + list(extra_args)
             result = runner.invoke(app, args, input=input_str)

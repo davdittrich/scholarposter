@@ -58,7 +58,7 @@ class TestIntegration:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             result = runner.invoke(app, ["run", "--dry-run", "--config", str(config_file)])
             # dry_run=True means dispatch is called with dry_run=True
@@ -80,7 +80,7 @@ class TestIntegration:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             result = runner.invoke(app, ["run", "--config", str(config_file)])
             assert result.exit_code == 0
@@ -103,7 +103,7 @@ class TestIntegration:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             result = runner.invoke(app, ["run", "--config", str(config_file)])
             assert result.exit_code == 0
@@ -135,7 +135,7 @@ class TestIntegration:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             result = runner.invoke(app, ["run", "--config", str(config_file)])
             assert result.exit_code == 0

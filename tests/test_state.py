@@ -535,3 +535,53 @@ def test_audit_prune_noop_when_disabled(tmp_path):
     assert pruned == 0
     # File unchanged
     assert audit_file.read_text().strip()
+
+
+# ---------------------------------------------------------------------------
+# P8: one StateManager factory, one timestamp parser, one record reader
+# ---------------------------------------------------------------------------
+
+def test_prune_audit_skips_bad_line(tmp_path):
+    """One corrupt, one naive, one old line: no exception; corrupt kept verbatim, old pruned."""
+    audit_file = tmp_path / "audit.jsonl"
+    now = datetime.now(timezone.utc)
+    old = {"timestamp": (now - timedelta(days=40)).isoformat(), "status": "old"}
+    naive = {"timestamp": (now - timedelta(days=1)).replace(tzinfo=None).isoformat(), "status": "naive"}
+    audit_file.write_text("{not json\n" + json.dumps(old) + "\n" + json.dumps(naive) + "\n")
+    mgr = StateManager(state_dir=tmp_path, audit_file=audit_file, audit_retention_days=30)
+    with mgr.lock():
+        assert mgr.prune_audit() == 1
+    lines = audit_file.read_text().splitlines()
+    assert lines[0] == "{not json"
+    assert [json.loads(line)["status"] for line in lines[1:]] == ["naive"]
+
+
+def test_read_records_keeps_bad_line_as_string(tmp_path):
+    from scholarposter.state import read_records
+    path = tmp_path / "a.jsonl"
+    path.write_text('{"a": 1}\n\nnot json\n[1]\n')
+    assert read_records(path) == [{"a": 1}, "not json", "[1]"]
+
+
+def test_cache_get_treats_bad_expiry_as_expired(mgr, state_dir):
+    (state_dir / "cache.json").write_text(json.dumps({
+        "bad": {"value": {"x": 1}, "expires_at": "garbage"},
+        "missing": {"value": {"x": 2}},
+    }))
+    assert mgr.cache_get("bad") is None
+    assert mgr.cache_get("missing") is None
+
+
+def test_from_config_builds_every_path_and_option(tmp_path):
+    from scholarposter.config import load_config
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        '[mastodon]\ninstance="https://x.org"\ncredentials_file="c.secret"\n'
+        '[state]\nstate_file="s.json"\ncache_file="c.json"\nlock_file="l.lock"\nbibliography_file="b.json"\n'
+        '[audit]\nenabled=true\nrotation_max_mb=2\nretention_days=7\n'
+    )
+    sm = StateManager.from_config(load_config(cfg_path), tmp_path)
+    assert (sm._state_path, sm._cache_path, sm._lock_path, sm._bibliography_path) == (
+        tmp_path / "s.json", tmp_path / "c.json", tmp_path / "l.lock", tmp_path / "b.json")
+    assert sm._audit_path == tmp_path / "audit.jsonl"
+    assert (sm._audit_rotation_max_bytes, sm._audit_retention_days) == (2 * 1024 * 1024, 7)

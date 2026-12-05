@@ -317,8 +317,7 @@ class TestCheckEnvPermissions:
         from loguru import logger
         logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
 
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            _check_env_permissions(self._make_cfg(str(cred)))
+        _check_env_permissions(self._make_cfg(str(cred)), tmp_path / ".env")
 
         assert any("unsafe permissions" in m for m in messages), (
             f"Expected 'unsafe permissions' warning, got: {messages}"
@@ -328,15 +327,13 @@ class TestCheckEnvPermissions:
         from scholarposter.cli import _check_env_permissions
         missing = str(tmp_path / "does_not_exist.secret")
 
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            # Should not raise
-            _check_env_permissions(self._make_cfg(missing))
+        # Should not raise
+        _check_env_permissions(self._make_cfg(missing), tmp_path / ".env")
 
-    def test_no_cfg_no_error(self):
+    def test_no_cfg_no_error(self, tmp_path):
         from scholarposter.cli import _check_env_permissions
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            # Should not raise
-            _check_env_permissions(None)
+        # Should not raise
+        _check_env_permissions(None, tmp_path / ".env")
 
 
 @respx.mock

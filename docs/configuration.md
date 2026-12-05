@@ -205,7 +205,7 @@ ntfy and Signal notifiers log a warning on any HTTP 4xx/5xx response.
 |-----|---------|-------------|
 | `state_file` | `"state.json"` | Per-platform toot tracking |
 | `cache_file` | `"cache.json"` | DOI/URL enrichment cache |
-| `lock_file` | `"scholarposter.lock"` | Prevents concurrent runs |
+| `lock_file` | `"scholarposter.lock"` | One lock for every command that writes state: `run`, `retry`, `set-watermark` and `sync-engagement` (it rewrites `audit.jsonl`) |
 | `bibliography_file` | `"bibliography.json"` | Bibliography of DOI-enriched posts |
 
 State files are resolved relative to the directory containing `config.toml`, not the

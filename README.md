@@ -371,7 +371,7 @@ scholarposter/
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `Another instance is already running` | Stale lock | `rm scholarposter.lock` |
-| `sync-engagement` fails to re-run after crash | Stale audit lock | Delete `<audit-log>.lock` (e.g. `rm audit.lock`) before retrying |
+| `Could not acquire lock` from `sync-engagement` | `run` (or another command) holds `scholarposter.lock` | Retry after it ends; a crash leaves no stale lock, because the OS drops it |
 | No posts, no errors | All toots processed | `scholarposter status` to check |
 | `HTTP 401` on LinkedIn | Token expired (60-day TTL) | Re-run OAuth; see [docs/auth-linkedin.md](docs/auth-linkedin.md) |
 | Summarization falls back to extractive | LLM backends unreachable | Check PATH; verify Lemonade/Ollama running; see [docs/summarization.md](docs/summarization.md) |
@@ -425,14 +425,14 @@ High-altitude index of the per-package contracts. Each linked file lists Interfa
 
 ### Global Invariants
 
-- `StateManager.lock` raises `RuntimeError` on contention (`scholarposter/state.py`). `run` and `retry` do not use it: they call `acquire_lock()` and exit 0 on contention; `set-watermark` calls it too and exits 1 (`scholarposter/cli.py`).
+- `StateManager.lock` raises `RuntimeError` on contention (`scholarposter/state.py`). `run` and `retry` do not use it: they call `acquire_lock()` and exit 0 on contention; `set-watermark` and `sync-engagement` call it too and exit 1 (`scholarposter/cli.py`).
 - State, cache, `bibliography.json` and `.env` writes are atomic and mode 0o600 (`StateManager._atomic_write`, `write_env`).
 - Summarizer order is the `backends` list (default lemonade, ollama, agy, extractive); the first non-empty result wins, and an old `backend` key is a config error.
 - Process rule, not enforced in code: a config field change updates `scholarposter/data/config.example.toml` in the same commit. Only the round-trip test `tests/test_config_update.py` checks that the example loads.
 
 ### Global Side Effects
 
-- File I/O under the config directory (`state.json`, cache, `audit.jsonl`, `bibliography.json`, `scholarposter.lock`, `<audit>.lock`, `discovery_cache.json`, `scholarposter.log`, `.env`, `config.toml` rewrite by `config-update`).
+- File I/O under the config directory (`state.json`, cache, `audit.jsonl`, `bibliography.json`, `scholarposter.lock`, `discovery_cache.json`, `scholarposter.log`, `.env`, `config.toml` rewrite by `config-update`).
 - Network: Mastodon API, Bluesky, LinkedIn, OpenAlex, Crossref, Lemonade, Ollama, SMTP, ntfy, Signal.
 - Subprocesses: `agy` for cloud summaries; `lemonade` for model list and load (`enrichment/summarizer.py`).
 

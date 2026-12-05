@@ -155,16 +155,14 @@ class TestEnvPermissions:
         env_file.write_text('BLUESKY_EMAIL="x@example.com"\n')
         env_file.chmod(0o644)
 
-        with patch("scholarposter.cli.find_dotenv", return_value=str(env_file)):
-            from scholarposter.cli import _check_env_permissions
-            import io
-            messages = []
-            from loguru import logger
-            lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
-            try:
-                _check_env_permissions()
-            finally:
-                logger.remove(lid)
+        from scholarposter.cli import _check_env_permissions
+        messages = []
+        from loguru import logger
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            _check_env_permissions(None, env_file)
+        finally:
+            logger.remove(lid)
         assert any("unsafe" in m or "600" in m for m in messages)
 
     def test_secure_env_no_warning(self, tmp_path):
@@ -172,22 +170,20 @@ class TestEnvPermissions:
         env_file.write_text('BLUESKY_EMAIL="x@example.com"\n')
         env_file.chmod(0o600)
 
-        with patch("scholarposter.cli.find_dotenv", return_value=str(env_file)):
-            from scholarposter.cli import _check_env_permissions
-            messages = []
-            from loguru import logger
-            lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
-            try:
-                _check_env_permissions()
-            finally:
-                logger.remove(lid)
+        from scholarposter.cli import _check_env_permissions
+        messages = []
+        from loguru import logger
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            _check_env_permissions(None, env_file)
+        finally:
+            logger.remove(lid)
         assert not any("unsafe" in m or "chmod" in m for m in messages)
 
-    def test_missing_env_no_error(self):
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            from scholarposter.cli import _check_env_permissions
-            # Should not raise
-            _check_env_permissions()
+    def test_missing_env_no_error(self, tmp_path):
+        from scholarposter.cli import _check_env_permissions
+        # Should not raise
+        _check_env_permissions(None, tmp_path / ".env")
 
 
 # ---------------------------------------------------------------------------
@@ -213,12 +209,11 @@ class TestEnrichmentWired:
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli.evaluate_filters") as mock_filter,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             mock_collector = MagicMock()
             mock_collector.fetch_oldest_unprocessed.return_value = mock_post
@@ -278,12 +273,11 @@ class TestNotificationDispatch:
             patch("scholarposter.cli.evaluate_filters") as mock_filter,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
             patch("scholarposter.cli._build_notifiers", return_value=[mock_notifier]),
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             mock_collector = MagicMock()
             mock_collector.fetch_oldest_unprocessed.return_value = mock_post
@@ -314,12 +308,11 @@ class TestNotificationDispatch:
             patch("scholarposter.cli.evaluate_filters") as mock_filter,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
             patch("scholarposter.cli._build_notifiers", return_value=[mock_notifier]),
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             mock_collector = MagicMock()
             mock_collector.fetch_oldest_unprocessed.return_value = mock_post
@@ -394,7 +387,6 @@ class TestCliRun:
             patch("scholarposter.cli.MastodonCollector") as mock_collector_cls,
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline"),
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_mastodon = MagicMock()
             mock_mastodon_cls.return_value = mock_mastodon
@@ -404,7 +396,7 @@ class TestCliRun:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             result = runner.invoke(app, ["run", "--dry-run", "--config", str(config_file)])
             assert result.exit_code in (0, 1)
@@ -414,11 +406,10 @@ class TestCliRun:
         config_file.write_text(_BASE_TOML)
         with (
             patch("scholarposter.cli.StateManager") as mock_state_cls,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = False  # lock held
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             result = runner.invoke(app, ["run", "--config", str(config_file)])
         assert result.exit_code == 0
 
@@ -431,9 +422,8 @@ class TestCliRun:
         monkeypatch.chdir(cwd_dir)
         with (
             patch("scholarposter.cli.StateManager") as mock_state_cls,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
-            mock_state_cls.return_value.acquire_lock.return_value = False
+            mock_state_cls.from_config.return_value.acquire_lock.return_value = False
             result = runner.invoke(app, ["run", "--config", str(config_file)])
         assert result.exit_code == 0
         assert (conf_dir / "scholarposter.log").exists()
@@ -449,13 +439,12 @@ class TestCliRun:
             patch("scholarposter.cli.Mastodon") as mock_mastodon_cls,
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline"),
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_mastodon = MagicMock()
             mock_mastodon_cls.return_value = mock_mastodon
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             runner.invoke(app, ["run", "--config", str(config_file)])
         mock_mastodon.me.assert_not_called()
 
@@ -472,12 +461,11 @@ class TestCliRun:
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli.evaluate_filters") as mock_filter,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             mock_col_cls.return_value.fetch_oldest_unprocessed.return_value = mock_post
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_filter.return_value = MagicMock(passed=True)
@@ -499,12 +487,11 @@ class TestCliRun:
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli.evaluate_filters") as mock_filter,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             mock_col_cls.return_value.fetch_oldest_unprocessed.return_value = mock_post
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_filter.return_value = MagicMock(passed=True)
@@ -555,7 +542,6 @@ class TestRetryCommand:
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_mastodon = MagicMock()
             mock_mastodon.status.return_value = mock_raw_toot
@@ -567,7 +553,7 @@ class TestRetryCommand:
 
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             mock_pipe = MagicMock()
             mock_pipe.enrich.return_value = mock_post
@@ -599,7 +585,6 @@ class TestRetryCommand:
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_mastodon = MagicMock()
             mock_mastodon.status.return_value = {}
@@ -611,7 +596,7 @@ class TestRetryCommand:
 
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             mock_pipe = MagicMock()
             mock_pipe.enrich.return_value = mock_post
@@ -649,7 +634,6 @@ class TestRetryCommand:
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
             patch("scholarposter.cli.time.sleep"),
         ):
             mock_mastodon = MagicMock()
@@ -660,7 +644,7 @@ class TestRetryCommand:
             mock_col_cls.return_value = mock_collector
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             mock_pipe = MagicMock()
             mock_pipe.enrich.return_value = mock_post
             mock_pipe_cls.return_value = mock_pipe
@@ -691,7 +675,6 @@ class TestRetryCommand:
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
             patch("scholarposter.cli.time.sleep"),
         ):
             mock_mastodon = MagicMock()
@@ -702,7 +685,7 @@ class TestRetryCommand:
             mock_col_cls.return_value = mock_collector
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             mock_pipe = MagicMock()
             mock_pipe.enrich.return_value = mock_post
             mock_pipe_cls.return_value = mock_pipe
@@ -768,7 +751,7 @@ class TestStatusCommand:
             mock_cfg.return_value.state.state_file = str(state_file)
             mock_cfg.return_value.logging.level = "INFO"
             real_state = StateManager(state_file=str(state_file))
-            mock_sm_cls.return_value = real_state
+            mock_sm_cls.from_config.return_value = real_state
 
             config_file = tmp_path / "config.toml"
             config_file.write_text(_BASE_TOML)
@@ -795,7 +778,7 @@ class TestStatusCommand:
             mock_cfg.return_value.logging.level = "INFO"
             mock_cfg.return_value.mastodon.credentials_file = "t.secret"
             mock_cfg.return_value.mastodon.instance = "https://fediscience.org"
-            mock_sm_cls.return_value = RealSM(state_file=str(state_file))
+            mock_sm_cls.from_config.return_value = RealSM(state_file=str(state_file))
             mock_masto = MagicMock()
             mock_masto.me.return_value = {"id": "42"}
             mock_masto.account_statuses.return_value = [{}, {}, {}]  # 3 pending
@@ -823,7 +806,7 @@ class TestStatusCommand:
             mock_cfg.return_value.logging.level = "INFO"
             mock_cfg.return_value.mastodon.credentials_file = "t.secret"
             mock_cfg.return_value.mastodon.instance = "https://fediscience.org"
-            mock_sm_cls.return_value = RealSM(state_file=str(state_file))
+            mock_sm_cls.from_config.return_value = RealSM(state_file=str(state_file))
             mock_masto_cls.side_effect = Exception("auth failed")
             config_file = tmp_path / "config.toml"
             config_file.write_text(_BASE_TOML)
@@ -863,7 +846,7 @@ class TestStatusCommand:
             mock_cfg.return_value.mastodon.credentials_file = "t.secret"
             mock_cfg.return_value.mastodon.instance = "https://fediscience.org"
             real_sm = RealSM(state_dir=tmp_path, state_file=str(state_file))
-            mock_sm_cls.return_value = real_sm
+            mock_sm_cls.from_config.return_value = real_sm
             config_file = tmp_path / "config.toml"
             config_file.write_text(_BASE_TOML)
             result = runner.invoke(app, ["status", "--config", str(config_file)])
@@ -906,11 +889,10 @@ class TestRetryLockRelease:
 
         with (
             patch("scholarposter.cli.StateManager") as mock_state_cls,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             result = runner.invoke(app, [
                 "retry", "--config", str(config_file),
@@ -926,11 +908,10 @@ class TestRetryLockRelease:
         config_file.write_text(_BSKY_TOML)
         with (
             patch("scholarposter.cli.StateManager") as mock_state_cls,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = False  # lock held
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             result = runner.invoke(app, [
                 "retry", "--config", str(config_file),
                 "--platform", "bluesky", "--toot-id", "999",
@@ -948,13 +929,12 @@ class TestRetryLockRelease:
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_mastodon_cls.return_value.status.return_value = {}
             mock_col_cls.return_value.toot_to_unified_post.return_value = mock_post
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_dispatch.return_value = PostResult(
                 platform="bluesky", status=PostStatus.POSTED, post_url="https://bsky.app/p/1"
@@ -989,12 +969,11 @@ class TestDryRunDoesNotAdvanceState:
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli.evaluate_filters") as mock_filter,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
 
             mock_col_cls.return_value.fetch_oldest_unprocessed.return_value = mock_post
             mock_pipe_cls.return_value.enrich.return_value = mock_post
@@ -1059,8 +1038,7 @@ class TestConfigLoadErrors:
 
     def test_missing_config_exits_1(self, tmp_path):
         missing = tmp_path / "no_such_config.toml"
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            result = runner.invoke(app, ["run", "--config", str(missing)])
+        result = runner.invoke(app, ["run", "--config", str(missing)])
         assert result.exit_code == 1
         combined = result.output or ""
         assert "not found" in combined.lower() or "config" in combined.lower()
@@ -1068,27 +1046,24 @@ class TestConfigLoadErrors:
     def test_malformed_config_exits_1(self, tmp_path):
         bad_config = tmp_path / "bad.toml"
         bad_config.write_text("[[invalid toml ]] THIS IS NOT VALID TOML %%% @@@")
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            result = runner.invoke(app, ["run", "--config", str(bad_config)])
+        result = runner.invoke(app, ["run", "--config", str(bad_config)])
         assert result.exit_code == 1
 
     def test_retry_missing_config_exits_1(self, tmp_path):
         missing = tmp_path / "no_config.toml"
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            result = runner.invoke(app, [
-                "retry", "--config", str(missing),
-                "--platform", "bluesky", "--toot-id", "99",
-            ])
+        result = runner.invoke(app, [
+            "retry", "--config", str(missing),
+            "--platform", "bluesky", "--toot-id", "99",
+        ])
         assert result.exit_code == 1
 
     def test_retry_malformed_config_exits_1(self, tmp_path):
         bad_config = tmp_path / "bad.toml"
         bad_config.write_text("THIS IS NOT TOML @ # $")
-        with patch("scholarposter.cli.find_dotenv", return_value=""):
-            result = runner.invoke(app, [
-                "retry", "--config", str(bad_config),
-                "--platform", "bluesky", "--toot-id", "99",
-            ])
+        result = runner.invoke(app, [
+            "retry", "--config", str(bad_config),
+            "--platform", "bluesky", "--toot-id", "99",
+        ])
         assert result.exit_code == 1
 
 
@@ -1143,13 +1118,12 @@ class TestRetryDryRunDoesNotWriteState:
             patch("scholarposter.cli.StateManager") as mock_state_cls,
             patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
             patch("scholarposter.cli._dispatch_post") as mock_dispatch,
-            patch("scholarposter.cli.find_dotenv", return_value=""),
         ):
             mock_mastodon_cls.return_value.status.return_value = {}
             mock_col_cls.return_value.toot_to_unified_post.return_value = mock_post
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
-            mock_state_cls.return_value = mock_state
+            mock_state_cls.from_config.return_value = mock_state
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_dispatch.return_value = PostResult(
                 platform="bluesky", status=PostStatus.POSTED, post_url="https://bsky.app/p/1"
@@ -1193,10 +1167,63 @@ class TestRejectedSummarizationConfig:
         config_file = tmp_path / "config.toml"
         config_file.write_text(toml)
         args = _COMMANDS[name]
-        with patch("scholarposter.cli.find_dotenv", return_value=""), \
-             patch("scholarposter.cli.EnrichmentPipeline") as pipeline:
+        with patch("scholarposter.cli.EnrichmentPipeline") as pipeline:
             result = runner.invoke(app, [args[0], "--config", str(config_file), *args[1:]])
         assert result.exit_code == 1, result.output
         assert "Config error:" in result.output
         pipeline.assert_not_called()
 
+
+
+# ---------------------------------------------------------------------------
+# P8: one StateManager factory, config-dir .env, corrupt bibliography
+# ---------------------------------------------------------------------------
+
+class TestOneStateFactory:
+    @pytest.mark.parametrize("args", [
+        ["run"],
+        ["status"],
+        ["retry", "--platform", "bluesky", "--toot-id", "1"],
+        ["set-watermark", "--platform", "bluesky", "--toot-id", "1", "--yes"],
+    ], ids=["run", "status", "retry", "set-watermark"])
+    def test_all_commands_use_make_state(self, tmp_path, args):
+        from scholarposter.state import StateManager
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(_BSKY_TOML)
+        state = MagicMock()
+        state.acquire_lock.return_value = False  # stop each command right after it builds its state
+        state.load_state.return_value = {}
+        with patch.object(StateManager, "from_config", create=True, return_value=state) as factory:
+            runner.invoke(app, [args[0], "--config", str(config_file), *args[1:]])
+        assert factory.call_count == 1
+
+    def test_env_permissions_checks_config_dir_env(self, tmp_path, monkeypatch):
+        from scholarposter.state import StateManager
+        conf_dir = tmp_path / "conf"
+        conf_dir.mkdir()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (conf_dir / "config.toml").write_text(_BSKY_TOML)
+        env_file = conf_dir / ".env"
+        env_file.write_text("X=1\n")
+        env_file.chmod(0o644)
+        holder = StateManager(state_dir=conf_dir)  # hold the run lock: run exits right after the check
+        assert holder.acquire_lock()
+        monkeypatch.chdir(elsewhere)
+        try:
+            result = runner.invoke(app, ["run", "--config", str(conf_dir / "config.toml")])
+        finally:
+            holder.release_lock()
+        assert f"{env_file} has unsafe permissions" in result.output
+
+
+class TestCorruptBibliography:
+    @pytest.mark.parametrize("name", ["bibliography", "discover"])
+    def test_prints_message_and_exits_1(self, tmp_path, name):
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(_BASE_TOML)
+        (tmp_path / "bibliography.json").write_text("{not json")
+        result = runner.invoke(app, [name, "--config", str(config_file)])
+        assert result.exit_code == 1
+        assert not isinstance(result.exception, ValueError)
+        assert "corrupt" in result.output

@@ -489,3 +489,39 @@ class TestAuditSubcommand:
         lines = result.output.strip().splitlines()
         assert len(lines) >= 2  # header + data
         assert "," in lines[0]  # header has commas
+
+
+# ─── P8: one lock, one timestamp parser ───────────────────────────────────────
+
+def test_sync_engagement_blocks_run(tmp_path):
+    """sync-engagement takes the run lock: while `run` holds it, sync-engagement exits 1."""
+    p = tmp_path / "config.toml"
+    p.write_text(_AUDIT_TOML)
+    (tmp_path / "audit.jsonl").write_text("")
+    holder = StateManager(state_dir=tmp_path)  # default lock_file = scholarposter.lock, as run uses
+    assert holder.acquire_lock()
+    try:
+        with patch("atproto.Client"), \
+             patch("scholarposter.audit.engagement.sync_engagement", return_value=(0, 0, 0)):
+            result = runner.invoke(
+                app, ["sync-engagement", "--config", str(p)],
+                env={"BLUESKY_EMAIL": "u@x.com", "BLUESKY_PASSWORD": "pw"},
+            )
+    finally:
+        holder.release_lock()
+    assert result.exit_code == 1, result.output
+    assert "lock" in result.output.lower()
+
+
+def test_audit_since_treats_naive_timestamp_as_utc(tmp_path):
+    """A naive timestamp before --since is filtered out (parse_utc), not kept by a swallowed TypeError."""
+    p = tmp_path / "config.toml"
+    p.write_text(_AUDIT_TOML)
+    records = [
+        {"timestamp": "2026-04-05T12:00:00", "toot_id": "1", "platform": "bluesky", "status": "posted"},
+        {"timestamp": "2026-04-07T12:00:00", "toot_id": "2", "platform": "bluesky", "status": "posted"},
+    ]
+    (tmp_path / "audit.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    result = runner.invoke(app, ["audit", "--config", str(p), "--json", "--since", "2026-04-06"])
+    assert result.exit_code == 0
+    assert [json.loads(line)["toot_id"] for line in result.output.strip().splitlines()] == ["2"]
