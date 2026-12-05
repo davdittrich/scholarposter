@@ -64,7 +64,7 @@ token expires, re-run `scholarposter auth linkedin`.
 | Symptom | Fix |
 |---------|-----|
 | `LinkedIn requires OAuth setup` | Run `scholarposter auth linkedin` |
-| `LinkedIn: token expired` or `HTTP 401` | Access token expired (60-day lifetime) or rejected. The run records `auth_expired` and skips LinkedIn. Re-run `scholarposter auth linkedin`; success resets the state |
+| `LinkedIn: token expired` or `HTTP 401` | Access token expired (60-day lifetime) or rejected, on the post or on an image or thumbnail upload. The run records `auth_expired` and skips LinkedIn. Re-run `scholarposter auth linkedin`; success resets the state |
 | `credentials saved to .env, but config could not be loaded` | The token is saved. Fix `--config`, then run `scholarposter auth linkedin` again to reset the auth state |
 | `Port 8080 is in use` | Use `--port 9090` (update redirect URI in LinkedIn app to match) |
 

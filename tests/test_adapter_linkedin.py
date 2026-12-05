@@ -491,3 +491,41 @@ class TestClassification:
         assert len(commentary) <= 3000
         trailing = len(commentary.rstrip("…")) - len(commentary.rstrip("…").rstrip("\\"))
         assert trailing % 2 == 0, "lone trailing backslash"
+
+
+class TestUploadAuthExpired:
+    """mastodon-2a7.13: a 401 from either upload step is auth_expired, as at the posts endpoint."""
+
+    _INIT = "https://api.linkedin.com/rest/images?action=initializeUpload"
+    _PUT = "https://upload.linkedin.com/media/upload"
+
+    def _mock_upload(self, failing_step):
+        ok_init = httpx.Response(200, json={"value": {"uploadUrl": self._PUT, "image": "urn:li:image:1"}})
+        respx.post(self._INIT).mock(return_value=httpx.Response(401) if failing_step == "init" else ok_init)
+        respx.put(self._PUT).mock(return_value=httpx.Response(401 if failing_step == "put" else 201))
+        return respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:1"})
+        )
+
+    @respx.mock
+    @pytest.mark.parametrize("step", ["init", "put"])
+    def test_article_thumbnail_401_is_skipped(self, step):
+        posts = self._mock_upload(step)
+        link = LinkEnrichment(original_url="https://example.com/paper", thumbnail_bytes=b"IMG")
+        adapter = LinkedInAdapter(access_token="tok", owner_urn="urn:li:person:abc123")
+        result = adapter.post(make_post("see it", links=[link]))
+        assert result.status == PostStatus.SKIPPED
+        assert result.auth_expired is True
+        assert not posts.called
+
+    @respx.mock
+    @pytest.mark.parametrize("step", ["init", "put"])
+    def test_image_401_is_skipped(self, step):
+        posts = self._mock_upload(step)
+        att = MediaAttachment(url="https://example.com/img.jpg", mime_type="image/jpeg", alt_text="A chart")
+        adapter = LinkedInAdapter(access_token="tok", owner_urn="urn:li:person:abc123")
+        with patch("scholarposter.adapters.linkedin.download_media", return_value=b"\xff\xd8\xff"):
+            result = adapter.post(make_post("with image", media=[att]))
+        assert result.status == PostStatus.SKIPPED
+        assert result.auth_expired is True
+        assert not posts.called

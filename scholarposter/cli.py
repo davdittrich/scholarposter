@@ -11,7 +11,7 @@ import time
 import tomllib
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, NoReturn, Optional
+from typing import Any, Iterator, NoReturn, Optional
 
 import typer
 from dotenv import load_dotenv
@@ -162,20 +162,25 @@ def _build_notifiers(backends: list[NotificationBackendConfig]) -> list[BaseNoti
                 phone_number=cfg.phone_number,
                 recipients=cfg.recipients,
             ))
-        elif cfg.type == "email":
-            if not cfg.smtp_host or not cfg.from_addr or not cfg.to_addr:
-                logger.warning("email backend missing smtp_host, from_addr, or to_addr, skipping.")
-                continue
-            from scholarposter.notifications.email import EmailNotifier
-            notifiers.append(EmailNotifier(
-                smtp_host=cfg.smtp_host,
-                smtp_port=cfg.smtp_port,
-                from_addr=cfg.from_addr,
-                to_addr=cfg.to_addr,
-            ))
-        else:
+        elif cfg.type != "email":
             logger.warning(f"Unknown notification backend type: {cfg.type}")
+    from scholarposter.notifications.email import EmailNotifier
+    notifiers.extend(
+        EmailNotifier(smtp_host=cfg.smtp_host, smtp_port=cfg.smtp_port, from_addr=cfg.from_addr, to_addr=cfg.to_addr)
+        for cfg in _email_backends(backends)
+    )
     return notifiers
+
+
+def _email_backends(backends: list[NotificationBackendConfig]) -> Iterator[NotificationBackendConfig]:
+    """The email backends that can send: the one rule for the notifier build and the discovery digest."""
+    for cfg in backends:
+        if cfg.type != "email":
+            continue
+        if not cfg.smtp_host or not cfg.from_addr or not cfg.to_addr:
+            logger.warning("email backend missing smtp_host, from_addr, or to_addr, skipping.")
+            continue
+        yield cfg
 
 
 @app.command()
@@ -267,13 +272,14 @@ def run(
 
             result = _dispatch_with_retry(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr)
 
+            repeat = _is_repeat_failure(state_mgr, plat, post, result)
             _record_outcome(state_mgr, cfg, plat, post, result, dry_run)
 
             if result.status == PostStatus.POSTED:
                 logger.info(f"[{plat}] Posted {post.source_id}: {result.post_url}")
             else:
                 logger.error(f"[{plat}] Failed to post {post.source_id}: {result.error}")
-                for notifier in notifiers:
+                for notifier in [] if repeat else notifiers:
                     try:
                         notifier.notify(plat, post.source_id, result.error or "unknown error")
                     except Exception as e:
@@ -288,6 +294,13 @@ def _is_newer(state_mgr: StateManager, platform: str, toot_id: int) -> bool:
     return current is None or toot_id > current
 
 
+def _is_repeat_failure(state_mgr: StateManager, platform: str, post: UnifiedPost, result: PostResult) -> bool:
+    """True when state already holds this error for this toot: the notice went out on an earlier run."""
+    entry = state_mgr.load_state().get(platform, {})
+    last = (entry.get("recent_errors") or [{}])[-1]
+    return entry.get("last_error") == result.error and last.get("toot_id") == post.source_id
+
+
 def _record_outcome(
     state_mgr: StateManager,
     cfg: ScholarposterConfig,
@@ -298,7 +311,8 @@ def _record_outcome(
 ) -> None:
     """Audit, then (not in dry-run) write state and bibliography. The one owner of the watermark.
 
-    SKIPPED means no post was attempted, so it never moves `last_toot_id`; POSTED and FAILED
+    SKIPPED means no post was attempted, and a retryable FAILED means no post exists: neither
+    moves `last_toot_id`, so the next run tries the toot again. POSTED and a permanent FAILED
     move it only to a newer toot, so a retry of an older toot cannot rewind it.
     """
     # FR-90: audit log — one record per (toot, platform), outside dry_run guard
@@ -311,7 +325,8 @@ def _record_outcome(
 
     toot_id = int(post.source_id)
     fields: dict[str, Any] = {}
-    if result.status != PostStatus.SKIPPED and _is_newer(state_mgr, platform, toot_id):
+    unsent = result.status == PostStatus.SKIPPED or (result.status == PostStatus.FAILED and result.retryable)
+    if not unsent and _is_newer(state_mgr, platform, toot_id):
         fields["last_toot_id"] = toot_id
     if result.auth_expired:
         fields["auth_status"] = "auth_expired"
@@ -1099,15 +1114,11 @@ def discover(
     typer.echo(format_table(unique, wide=wide))
     typer.echo()
 
-    # Find SMTP backend from notifications config if available
+    # Same backend rule as the notifier build; the localhost defaults apply only when no backend is usable.
     smtp_host, smtp_port, from_addr = "localhost", 25, "scholarposter@localhost"
-    if cfg:
-        for backend in cfg.notifications.backends:
-            if backend.type == "email" and backend.smtp_host:
-                smtp_host = backend.smtp_host
-                smtp_port = backend.smtp_port
-                from_addr = backend.from_addr or from_addr
-                break
+    backend = next(_email_backends(cfg.notifications.backends), None) if cfg else None
+    if backend:
+        smtp_host, smtp_port, from_addr = backend.smtp_host, backend.smtp_port, backend.from_addr
 
     # --email-digest
     if email_digest:

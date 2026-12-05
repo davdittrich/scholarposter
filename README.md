@@ -173,7 +173,7 @@ modes are deduplicated, keeping the highest-scoring copy.
 To receive an email digest, set `digest_email` in `[discovery]` and pass
 `--email-digest`. Set `digest_auto = true` to send it automatically on every
 non-empty run. The digest uses SMTP (defaults to `localhost:25`; uses the first
-`[[notifications.backends]]` entry of `type = "email"` if configured).
+`[[notifications.backends]]` entry of `type = "email"` that sets `smtp_host`, `from_addr` and `to_addr`).
 Subject: `scholarposter discovery digest — YYYY-MM-DD: N new candidates`.
 
 ### Querying the audit log

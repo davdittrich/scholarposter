@@ -185,7 +185,9 @@ TLS is required, with certificate and host name verification, and there is no op
 Port 465 uses implicit TLS (SMTP_SSL). Every other port must offer STARTTLS; if the
 server does not, scholarposter raises before login and sends nothing. The discovery
 digest (`--email-digest`, `digest_auto`) uses the same rule and the same first
-`type = "email"` backend, so a plain `localhost:25` relay no longer works.
+usable `type = "email"` backend (one with `smtp_host`, `from_addr` and `to_addr`), so a
+plain `localhost:25` relay no longer works. With no usable backend the digest falls back
+to `localhost:25`.
 ntfy and Signal notifiers log a warning on any HTTP 4xx/5xx response.
 
 ---
