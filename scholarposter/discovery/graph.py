@@ -10,7 +10,7 @@ from loguru import logger
 from scholarposter.config import DiscoveryConfig
 from scholarposter.discovery import CandidatePaper
 from scholarposter.discovery.cache import DiscoveryCache
-from scholarposter.enrichment.doi import normalize_doi
+from scholarposter.doi_norm import normalize_doi
 
 _OPENALEX_BASE = "https://api.openalex.org"
 

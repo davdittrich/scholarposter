@@ -354,3 +354,20 @@ class TestMimeFromAttachment:
     def test_unknown_type_no_url_returns_octet_stream(self):
         att = {"type": "unknown_type"}
         assert _mime_from_attachment(att) == "application/octet-stream"
+
+
+class TestCreatedAtParsing:
+    """created_at goes through parse_utc: always aware, bad input fails loudly."""
+    @staticmethod
+    def _toot(**kw):
+        return TestTootToUnifiedPostReplyFields._make_toot(None, **kw)
+
+    @pytest.mark.parametrize("raw", ["2024-01-15T10:30:00.000Z", "2024-01-15T10:30:00", "2024-01-15T10:30:00+00:00"])
+    def test_string_gives_aware_utc(self, raw):
+        post = MastodonCollector(MagicMock()).toot_to_unified_post(self._toot(created_at=raw))
+        assert post.created_at.utcoffset().total_seconds() == 0
+        assert (post.created_at.hour, post.created_at.minute) == (10, 30)
+
+    def test_bad_string_raises(self):
+        with pytest.raises(ValueError):
+            MastodonCollector(MagicMock()).toot_to_unified_post(self._toot(created_at="yesterday"))

@@ -7,6 +7,8 @@ from typing import Optional
 import httpx
 from bs4 import BeautifulSoup
 
+from scholarposter.doi_norm import normalize_doi
+
 # Matches DOI suffix patterns: 10.XXXX/anything
 _DOI_PATTERN = re.compile(r"10\.\d{4,9}/[-.;()/:\w]+")
 
@@ -14,14 +16,6 @@ _DOI_PATTERN = re.compile(r"10\.\d{4,9}/[-.;()/:\w]+")
 # match. Note: ) is intentionally excluded because it can legitimately end a
 # DOI suffix (e.g. 10.1000/xyz(2024)).
 _TRAILING_PUNCT = ".;,:"
-
-
-_RESOLVER_PREFIX = re.compile(r"^(?:https?://)?(?:dx\.)?doi\.org/", re.IGNORECASE)
-
-
-def normalize_doi(doi: str) -> str:
-    """Canonical DOI for comparison: no resolver prefix, lowercase (DOIs are case-insensitive)."""
-    return _RESOLVER_PREFIX.sub("", doi.strip()).lower()
 
 
 def _clean_doi(raw: str) -> str:

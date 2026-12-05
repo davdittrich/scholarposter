@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from loguru import logger
 
-from scholarposter.state import atomic_write, parse_utc
+from scholarposter.state import atomic_write, parse_utc, prune_expired
 
 
 class DiscoveryCache:
@@ -55,11 +55,7 @@ class DiscoveryCache:
         return data if isinstance(data, dict) else {}
 
     def _prune(self, data: dict[str, Any]) -> dict[str, Any]:
-        now = datetime.now(timezone.utc)
-        return {
-            k: v for k, v in data.items()
-            if isinstance(v, dict) and (exp := parse_utc(v.get("expires_at"))) is not None and exp > now
-        }
+        return prune_expired(data, datetime.now(timezone.utc))
 
     def _update(self, key: str, entry: dict[str, Any]) -> None:
         """Read-modify-write under the lock; atomic temp file, 0o600."""

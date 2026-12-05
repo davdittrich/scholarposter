@@ -5,7 +5,7 @@ import math
 
 from scholarposter.config import DiscoveryRankingConfig
 from scholarposter.discovery import CandidatePaper
-from scholarposter.enrichment.doi import normalize_doi
+from scholarposter.doi_norm import normalize_doi
 
 
 def score(paper: CandidatePaper, config: DiscoveryRankingConfig) -> float:
