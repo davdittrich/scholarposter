@@ -69,8 +69,9 @@ cd scholarposter-src
 ```
 
 The script creates a virtualenv, installs dependencies, and scaffolds `config.toml`
-and `.env` from their examples. Re-running upgrades in place without overwriting
-config.
+and `.env` from their examples. It creates both files with mode 0600. Re-running
+reinstalls the package in place without overwriting config. It does not upgrade
+dependencies beyond the floors in `pyproject.toml`.
 
 Verify:
 
@@ -78,9 +79,9 @@ Verify:
 ~/scholarposter/.venv/bin/scholarposter --help
 ```
 
-The install script symlinks `scholarposter` to `~/.local/bin/` and adds it to your
-shell PATH if needed. Open a new terminal after install for the PATH change to take
-effect.
+The install script symlinks `scholarposter` to `~/.local/bin/`. If that directory is
+not on your PATH, the script prints the line to add to your shell rc file. It never
+edits the file itself.
 
 ### Post-install setup
 
@@ -376,7 +377,7 @@ scholarposter/
 | Summarization falls back to extractive | LLM backends unreachable | Check PATH; verify Lemonade/Ollama running; see [docs/summarization.md](docs/summarization.md) |
 | Images downsampled | Source too large | Expected — Bluesky enforces ~976 KB blob limit |
 | `ModuleNotFoundError` | Wrong Python binary | Use full path: `.venv/bin/scholarposter` |
-| `Config not found` | Missing config.toml | Copy `config.toml.example` to `config.toml` |
+| `Config not found` | Missing config.toml | Run `install.sh`, or copy `scholarposter/data/config.example.toml` to `config.toml` |
 | After upgrade, new features don't appear in config | Missing config keys | Run `scholarposter config-update` to append new options |
 | `Missing BLUESKY_EMAIL env var` | .env not loaded | Verify `.env` exists and has credentials |
 | `Mastodon token revoked` | App authorization removed | Re-run `scholarposter auth mastodon`; see [docs/auth-mastodon.md](docs/auth-mastodon.md) |

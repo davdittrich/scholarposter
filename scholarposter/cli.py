@@ -37,6 +37,11 @@ app = typer.Typer(help="Mastodon cross-poster for academics.")
 app.add_typer(auth_app, name="auth")
 
 VALID_PLATFORMS = {"bluesky", "linkedin", "all"}
+_CONFIG_NOT_FOUND = (
+    "Config not found: {config}\n"
+    "Run install.sh, or copy scholarposter/data/config.example.toml to config.toml. "
+    "Later, run `scholarposter config-update` to add new options."
+)
 
 # FR-98: URL regex for extracting numeric toot ID from Mastodon URLs.
 # Matches both /@<user>/<id> and /users/<user>/statuses/<id> formats.
@@ -194,7 +199,7 @@ def run(
     try:
         cfg = load_config(config)
     except FileNotFoundError:
-        typer.echo(f"Config not found: {config}\nCopy config.toml.example to config.toml", err=True)
+        typer.echo(_CONFIG_NOT_FOUND.format(config=config), err=True)
         raise typer.Exit(code=1)
     except Exception as e:
         _exit_on_config_error(e)
@@ -585,7 +590,7 @@ def retry(
     try:
         cfg = load_config(config)
     except FileNotFoundError:
-        typer.echo(f"Config not found: {config}\nCopy config.toml.example to config.toml", err=True)
+        typer.echo(_CONFIG_NOT_FOUND.format(config=config), err=True)
         raise typer.Exit(code=1)
     except Exception as e:
         _exit_on_config_error(e)

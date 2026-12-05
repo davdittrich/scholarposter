@@ -346,12 +346,15 @@ class TestT41RoundTrip:
         ScholarposterConfig.model_validate(parsed)  # must not raise
 
 
-    def test_root_config_toml_example_passes_validation(self):
-        """The root config.toml.example (not shipped as package data) loads too."""
-        from pathlib import Path
+    def test_install_uses_packaged_example_without_public_topic(self, tmp_path):
+        """install.sh scaffolds the neutral packaged example, never a personal one."""
         from scholarposter.config import ScholarposterConfig
-        root = Path(__file__).resolve().parent.parent / "config.toml.example"
-        ScholarposterConfig.model_validate(tomllib.loads(root.read_text()))
+        from tests.test_install import run_install
+        dest, *_ = run_install(tmp_path)
+        text = (dest / "config.toml").read_text()
+        for personal in ("ntfy.sh/scholarposter", 'topic = "scholarposter"', "fediscience", "EconSky"):
+            assert personal not in text
+        ScholarposterConfig.model_validate(tomllib.loads(text))
 
 class TestConfigUpdateOnOldSummarizationKeys:
     def test_old_backend_key_does_not_break_config_update(self, tmp_path):
@@ -499,7 +502,7 @@ class TestShippedExampleCoversPlatformFields:
     def test_bluesky_section_lists_every_platform_field(self):
         from scholarposter.config import PlatformConfig
         root = Path(__file__).resolve().parent.parent
-        for path in ("scholarposter/data/config.example.toml", "config.toml.example"):
-            bluesky = tomllib.loads((root / path).read_text())["platforms"]["bluesky"]
-            missing = set(PlatformConfig.model_fields) - set(bluesky) - {"hashtag_rules"}
-            assert not missing, f"{path}: [platforms.bluesky] lacks {sorted(missing)}"
+        path = "scholarposter/data/config.example.toml"
+        bluesky = tomllib.loads((root / path).read_text())["platforms"]["bluesky"]
+        missing = set(PlatformConfig.model_fields) - set(bluesky) - {"hashtag_rules"}
+        assert not missing, f"{path}: [platforms.bluesky] lacks {sorted(missing)}"
