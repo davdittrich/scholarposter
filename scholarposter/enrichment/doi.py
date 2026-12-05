@@ -32,21 +32,16 @@ def _clean_doi(raw: str) -> str:
 def detect_dois(urls: list[str], text: str) -> list[str]:
     """Detect DOIs in a list of URLs and a text string.
 
-    Searches each URL and the full text with a DOI regex, deduplicates,
-    and returns a list of matched DOI strings.
+    Searches each URL and the full text with a DOI regex, deduplicates
+    case-insensitively, and returns the DOIs in `normalize_doi` form.
     """
     found: dict[str, None] = {}
 
-    for url in urls:
-        for match in _DOI_PATTERN.finditer(url):
+    for source in (*urls, text):
+        for match in _DOI_PATTERN.finditer(source):
             cleaned = _clean_doi(match.group(0))
             if cleaned:
-                found[cleaned] = None
-
-    for match in _DOI_PATTERN.finditer(text):
-        cleaned = _clean_doi(match.group(0))
-        if cleaned:
-            found[cleaned] = None
+                found[normalize_doi(cleaned)] = None
 
     return list(found)
 
@@ -59,18 +54,19 @@ def lookup_doi(
     """Look up a DOI via the Crossref API and return structured metadata.
 
     Returns a dict with keys: title, abstract (HTML-stripped), authors.
-    Returns None on network errors, not-found, or any exception.
+    Returns None only when Crossref answers 404 (the DOI does not exist).
+    Raises on every other failure (network error, timeout, 5xx), so the caller
+    can tell a permanent miss from a transient one.
     """
-    try:
-        resp = httpx.get(
-            f"https://api.crossref.org/works/{doi}",
-            headers={"User-Agent": f"scholarposter/1.0 (mailto:{etiquette_email or 'unknown@example.com'})"},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        data = resp.json()["message"]
-    except Exception:
+    resp = httpx.get(
+        f"https://api.crossref.org/works/{doi}",
+        headers={"User-Agent": f"scholarposter/1.0 (mailto:{etiquette_email or 'unknown@example.com'})"},
+        timeout=timeout,
+    )
+    if resp.status_code == 404:
         return None
+    resp.raise_for_status()
+    data = resp.json()["message"]
 
     if data is None:
         return None

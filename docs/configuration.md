@@ -63,7 +63,7 @@ DOI metadata lookup via the Crossref API.
 |-----|---------|-------------|
 | `enabled` | `true` | |
 | `etiquette_email` | `""` | Your email for Crossref polite-pool access (recommended) |
-| `cache_ttl_days` | `7` | Cache DOI lookups for this many days |
+| `cache_ttl_days` | `7` | Cache found DOIs for this many days. A 404 is cached for 7 days; a transient error is not cached |
 | `timeout_seconds` | `5` | |
 
 ## `[enrichment.summarization]`
