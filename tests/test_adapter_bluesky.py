@@ -1029,3 +1029,55 @@ class TestBrandLink:
                    for feat in f.features)
         ]
         assert len(brand_facets) == 0
+
+
+class TestFacetBoundariesAndLimits:
+    def test_email_not_a_mention(self):
+        assert parse_mentions("café@x.org") == []
+        assert parse_mentions("mail me@x.org") == []
+        spans = parse_mentions("@a.bsky.social hi")
+        assert len(spans) == 1 and spans[0]["start"] == 0
+
+    def test_mention_after_nonascii_space_char(self):
+        assert len(parse_mentions("(@a.bsky.social)")) == 1
+        assert len(parse_mentions("hi @alice.bsky.social nice paper")) == 1
+
+    def test_hashtag_facets_table(self):
+        text = "see https://x.org/p#frag #1 #tag."
+        tags = parse_tags(text)
+        assert [t["tag"] for t in tags] == ["tag"]
+        raw = text.encode()
+        assert raw[tags[0]["start"]:tags[0]["end"]] == b"#tag"
+
+    def test_hashtag_edge_cases(self):
+        assert parse_tags("#" + "a" * 65) == []
+        assert [t["tag"] for t in parse_tags("#2024results")] == ["2024results"]
+        assert parse_tags("#!!") == []
+
+    def test_facet_failure_rolls_back_first_chunk(self):
+        mock_client = MagicMock()
+        first = MagicMock()
+        first.uri = "at://did:plc:test/app.bsky.feed.post/chunk0rkey"
+        first.cid = "bafyreidfake0"
+        mock_client.com.atproto.repo.create_record.side_effect = [first]
+        mock_client.me.did = "did:plc:test"
+        adapter = BlueskyAdapter(mock_client)
+        post = make_post(text="word " * 70)
+        real = __import__("scholarposter.adapters.bluesky", fromlist=["_build_facets"])._build_facets
+        calls = {"n": 0}
+
+        def flaky(chunk, client):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("facet boom")
+            return real(chunk, client)
+
+        with patch("scholarposter.adapters.bluesky._build_facets", side_effect=flaky):
+            result = adapter.post(post)
+        assert result.status == PostStatus.FAILED
+        mock_client.com.atproto.repo.delete_record.assert_called_once()
+
+    def test_byte_limit_enforced(self):
+        text = "👨‍👩‍👧‍👦" * 290
+        chunks, _, _ = _append_brand(chunk_text(text))
+        assert all(len(c.encode()) <= 3000 for c in chunks)
