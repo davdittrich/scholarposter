@@ -86,18 +86,22 @@ class TestConvertToJpeg:
         assert img.mode == "RGB"
 
 
+def _serve(handler):
+    """Patch media.httpx.Client so every request goes to `handler` (httpx.MockTransport)."""
+    real = httpx.Client
+    return patch(
+        "scholarposter.enrichment.media.httpx.Client",
+        side_effect=lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
+    )
+
+
+def _ok(body, **headers):
+    return lambda request: httpx.Response(200, headers=headers, content=body)
+
+
 class TestDownloadMedia:
     def test_returns_bytes_on_success(self) -> None:
-        mock_client = MagicMock()
-        mock_head_resp = MagicMock()
-        mock_head_resp.headers = {"content-length": "10"}
-        mock_get_resp = MagicMock()
-        mock_get_resp.content = b"media data"
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
-        mock_client.head.return_value = mock_head_resp
-        mock_client.get.return_value = mock_get_resp
-        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
+        with _serve(_ok(b"media data")):
             result = download_media("https://example.com/image.jpg", timeout=10)
         assert result == b"media data"
 
@@ -111,45 +115,79 @@ class TestDownloadMedia:
             result = download_media("https://example.com/image.jpg", timeout=10)
         assert result is None
 
+    def test_returns_none_on_error_status(self) -> None:
+        with _serve(lambda request: httpx.Response(404, content=b"gone")):
+            assert download_media("https://example.com/x.jpg") is None
+
     def test_returns_none_when_content_length_exceeds_max(self) -> None:
-        mock_client = MagicMock()
-        mock_head_resp = MagicMock()
-        mock_head_resp.headers = {"content-length": "999999999"}
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
-        mock_client.head.return_value = mock_head_resp
-        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
-            result = download_media("https://example.com/huge.pdf", max_bytes=1000)
-        assert result is None
-        mock_client.get.assert_not_called()
+        def handler(request):
+            assert request.method == "GET"  # no HEAD pre-check
+            return httpx.Response(200, headers={"content-length": "999999999"}, content=b"x")
+
+        with _serve(handler):
+            assert download_media("https://example.com/huge.pdf", max_bytes=1000) is None
 
     def test_returns_none_when_body_exceeds_max(self) -> None:
-        mock_client = MagicMock()
-        mock_head_resp = MagicMock()
-        mock_head_resp.headers = {}  # No Content-Length
-        mock_get_resp = MagicMock()
-        mock_get_resp.content = b"x" * 2000
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
-        mock_client.head.return_value = mock_head_resp
-        mock_client.get.return_value = mock_get_resp
-        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
-            result = download_media("https://example.com/data", max_bytes=1000)
-        assert result is None
+        with _serve(_ok(b"x" * 2000)):
+            assert download_media("https://example.com/data", max_bytes=1000) is None
 
     def test_proceeds_when_no_content_length(self) -> None:
-        mock_client = MagicMock()
-        mock_head_resp = MagicMock()
-        mock_head_resp.headers = {}  # No Content-Length
-        mock_get_resp = MagicMock()
-        mock_get_resp.content = b"small data"
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
-        mock_client.head.return_value = mock_head_resp
-        mock_client.get.return_value = mock_get_resp
-        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
-            result = download_media("https://example.com/data", max_bytes=50_000_000)
-        assert result == b"small data"
+        with _serve(_ok(b"small data")):
+            assert download_media("https://example.com/data", max_bytes=50_000_000) == b"small data"
+
+    def test_returns_none_on_content_type_miss(self) -> None:
+        with _serve(_ok(b"<html/>", **{"content-type": "text/html; charset=utf-8"})):
+            assert download_media("https://example.com/a.jpg", accept=("image/",)) is None
+            assert download_media("https://example.com/a", accept=("text/html",)) == b"<html/>"
+
+    def test_missing_content_type_misses_when_accept_set(self) -> None:
+        with _serve(_ok(b"data")):
+            assert download_media("https://example.com/a.jpg", accept=("image/",)) is None
+
+    def test_download_media_stream_stops_at_cap(self) -> None:
+        """No Content-Length: the cap must stop the read, not run after it."""
+        consumed = []
+
+        def body():
+            for _ in range(1000):
+                consumed.append(1)
+                yield b"x" * 1000
+
+        with _serve(lambda request: httpx.Response(200, content=body())):
+            assert download_media("https://example.com/data", max_bytes=5000) is None
+        assert len(consumed) * 1000 <= 5000 + 2 * 1000
+
+
+def _cmyk_jpeg() -> bytes:
+    buf = io.BytesIO()
+    Image.new("CMYK", (64, 64), (0, 0, 0, 0)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+class TestImageBomb:
+    def test_image_bomb_refused(self) -> None:
+        """Pillow's pixel cap makes open() raise before any decode."""
+        buf = io.BytesIO()
+        Image.new("RGB", (50, 50)).save(buf, format="PNG")
+        with patch.object(Image, "MAX_IMAGE_PIXELS", 100):
+            with pytest.raises(Image.DecompressionBombError):
+                resize_image(buf.getvalue(), max_size_kb=100, max_dims=(10, 10))
+
+    def test_draft_and_thumbnail_run_before_convert(self) -> None:
+        """convert() must see the reduced image, never the full-size one."""
+        real_open = Image.open
+        spy = {}
+
+        def spy_open(*a, **kw):
+            spy["img"] = MagicMock(wraps=real_open(*a, **kw))
+            return spy["img"]
+
+        with patch("scholarposter.enrichment.media.Image.open", side_effect=spy_open):
+            resize_image(_cmyk_jpeg(), max_size_kb=100, max_dims=(16, 16))
+        names = [c[0] for c in spy["img"].method_calls]
+        assert "draft" in names
+        assert names.index("draft") < names.index("convert")
+        assert names.index("thumbnail") < names.index("convert")
 
 
 class TestGenerateCardThumbnail:

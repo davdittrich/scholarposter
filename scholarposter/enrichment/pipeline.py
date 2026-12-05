@@ -4,13 +4,12 @@ from __future__ import annotations
 from typing import Optional
 from urllib.parse import urljoin
 
-import httpx
 from loguru import logger
 
 from scholarposter.config import EnrichmentConfig
 from scholarposter.enrichment.doi import detect_dois, lookup_doi
 from scholarposter.enrichment.html import extract_og_tags, extract_body_text
-from scholarposter.enrichment.media import download_media
+from scholarposter.enrichment.media import _fetch, download_media
 from scholarposter.enrichment.pdf import extract_pdf_metadata, extract_pdf_text
 from scholarposter.enrichment.summarizer import summarize
 from scholarposter.enrichment.url import unshorten_url, detect_content_type, classify_link_type
@@ -19,6 +18,9 @@ from scholarposter.state import StateManager
 
 _MAX_HTML_BYTES = 50_000_000
 _MAX_PDF_BYTES = 500_000_000
+_HTML_TYPES = ("text/html", "application/xhtml+xml")
+_PDF_TYPES = ("application/pdf", "application/octet-stream")
+_IMAGE_TYPES = ("image/",)
 _PROGRESSIVE_MIN_ABSTRACT_CHARS = 20
 
 
@@ -220,24 +222,11 @@ class EnrichmentPipeline:
 
     def _enrich_html(self, link: LinkEnrichment, url: str) -> LinkEnrichment:
         """Extract OG tags and body text from an HTML URL."""
-        try:
-            with httpx.Client(timeout=10, follow_redirects=True) as client:
-                with client.stream("GET", url) as resp:
-                    if resp.status_code >= 400:
-                        logger.warning(f"HTML fetch returned HTTP {resp.status_code} for {url}, skipping")
-                        return link
-                    chunks: list[str] = []
-                    total = 0
-                    for chunk in resp.iter_text(4096):
-                        total += len(chunk.encode("utf-8"))
-                        if total > _MAX_HTML_BYTES:
-                            logger.warning(f"HTML from {url} exceeds {_MAX_HTML_BYTES} bytes, truncating")
-                            break
-                        chunks.append(chunk)
-            html = "".join(chunks)
-        except Exception as e:
-            logger.warning(f"HTML fetch failed for {url}: {e}")
+        data = _fetch(url, _MAX_HTML_BYTES, 10, _HTML_TYPES)
+        if data is None:
+            logger.warning(f"HTML fetch skipped for {url}: error, wrong type, over cap or too slow")
             return link
+        html = data.decode("utf-8", errors="replace")
 
         updates: dict = {}
         try:
@@ -250,7 +239,7 @@ class EnrichmentPipeline:
                 thumb_url = urljoin(url, og["image"])
                 updates["thumbnail_url"] = thumb_url
                 try:
-                    thumb_bytes = download_media(thumb_url, timeout=10)
+                    thumb_bytes = download_media(thumb_url, timeout=10, accept=_IMAGE_TYPES)
                     if thumb_bytes:
                         updates["thumbnail_bytes"] = thumb_bytes
                 except Exception:
@@ -270,7 +259,7 @@ class EnrichmentPipeline:
     def _enrich_pdf(self, link: LinkEnrichment, url: str) -> LinkEnrichment:
         """Download PDF and extract metadata + text."""
         try:
-            pdf_bytes = download_media(url, timeout=30, max_bytes=_MAX_PDF_BYTES)
+            pdf_bytes = download_media(url, timeout=30, max_bytes=_MAX_PDF_BYTES, accept=_PDF_TYPES)
             if not pdf_bytes:
                 return link
         except Exception as e:
