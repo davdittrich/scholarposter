@@ -177,6 +177,27 @@ class TestSummarizeViaAgy:
         assert not any("SECRETPAPERTOKEN" in a or "the prompt" in a for a in cmd)
 
 
+class TestAgyEnv:
+    """agy is a cloud agent: the child gets an allowlisted environment, never secrets."""
+
+    def test_agy_env_excludes_secrets(self, monkeypatch):
+        from scholarposter.agy_client import summarize_via_agy
+        for k, v in {"BLUESKY_PASSWORD": "pw", "LINKEDIN_ACCESS_TOKEN": "tok",
+                     "HOME": "/home/x", "PATH": "/usr/bin", "LC_ALL": "C",
+                     "XDG_CONFIG_HOME": "/home/x/.config", "GEMINI_API_KEY": "g",
+                     "HTTPS_PROXY": "http://p:1"}.items():
+            monkeypatch.setenv(k, v)
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok()) as mock_run:
+            summarize_via_agy("input", "prompt", timeout=30)
+        env = mock_run.call_args.kwargs["env"]
+        assert "BLUESKY_PASSWORD" not in env and "LINKEDIN_ACCESS_TOKEN" not in env
+        assert env["PATH"] == "/usr/bin" and env["HOME"] == "/home/x"
+        assert {k: env[k] for k in ("LC_ALL", "XDG_CONFIG_HOME", "GEMINI_API_KEY", "HTTPS_PROXY")} == {
+            "LC_ALL": "C", "XDG_CONFIG_HOME": "/home/x/.config", "GEMINI_API_KEY": "g",
+            "HTTPS_PROXY": "http://p:1"}
+
+
 class TestLengthNote:
     """agy sometimes appends a length note such as '*(152 characters)*'."""
 

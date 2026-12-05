@@ -264,6 +264,15 @@ stdin as one stream-json line (`--print "" --input-format stream-json
 summary is the `response` of the last `result` event, and the call counts it only
 when `result.status` is `SUCCESS`.
 
+agy runs with an allowlisted environment, so the secrets that scholarposter loads
+(for example `BLUESKY_PASSWORD` and `LINKEDIN_ACCESS_TOKEN`) never reach it or the
+cloud service. The child receives `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`,
+`TMPDIR`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, the proxy variables
+(`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and the lowercase forms),
+`SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, and every variable that starts
+with `LC_`, `XDG_`, `AGY_`, `ANTIGRAVITY_`, `GOOGLE_` or `GEMINI_`. To pass another
+variable to agy, add it to `_ENV_NAMES` in `scholarposter/agy_client.py`.
+
 ### Install
 
 ```bash
