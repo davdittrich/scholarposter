@@ -280,7 +280,7 @@ def co_cited(
 
     # Batch-fetch top candidates by co-citation frequency
     top_ids = sorted(co_counts, key=co_counts.__getitem__, reverse=True)
-    batch = top_ids[: min(len(top_ids), config.limit * 2)]
+    batch = top_ids[: min(len(top_ids), config.limit * 2, 100)]  # OpenAlex per_page max
     results: list[CandidatePaper] = []
     try:
         filter_val = "|".join(batch)
@@ -288,7 +288,7 @@ def co_cited(
             f"{_OPENALEX_BASE}/works",
             params={
                 "filter": f"ids.openalex:{filter_val}",
-                "per_page": min(len(batch), 200),  # OpenAlex hard max
+                "per_page": len(batch),
             },
             headers=headers,
         )

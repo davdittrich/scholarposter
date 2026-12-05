@@ -5,7 +5,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Literal, Optional
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 
 class ConfigError(Exception):
@@ -217,7 +217,7 @@ class DiscoveryRankingConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     oa_weight: float = 1.2
-    recency_half_life_years: float = 2.0
+    recency_half_life_years: float = Field(2.0, gt=0)
 
 
 class DiscoveryConfig(BaseModel):
@@ -227,7 +227,7 @@ class DiscoveryConfig(BaseModel):
     enabled: bool = False
     sources: list[str] = ["openalex"]
     modes: list[str] = ["cited-by", "cites"]
-    limit: int = 20
+    limit: int = Field(20, ge=1, le=100)  # OpenAlex per_page max is 100
     digest_email: Optional[str] = None
     digest_auto: bool = False
     cache_ttl_hours: int = 24

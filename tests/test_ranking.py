@@ -52,6 +52,13 @@ _DEFAULT_RANKING = DiscoveryRankingConfig(oa_weight=1.2, recency_half_life_years
 # ---------------------------------------------------------------------------
 
 class TestScore:
+    def test_year_none_not_best(self):
+        """Unknown year is neutral: it must not beat a current-year paper."""
+        from scholarposter.discovery.ranking import score
+        undated = _paper(cited_by_count=10, age_years=0.0, year=None)
+        dated = _paper(cited_by_count=10, age_years=0.0, year=2026)
+        assert score(dated, _DEFAULT_RANKING) > score(undated, _DEFAULT_RANKING)
+
     def test_velocity_times_oa_times_recency(self):
         """score = (cited_by_count / max(1, age)) * oa_factor * exp(-ln(2) * age / half_life)"""
         from scholarposter.discovery.ranking import score
