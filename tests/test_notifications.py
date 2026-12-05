@@ -1,4 +1,5 @@
 """Tests for scholarposter.notifications"""
+import contextlib
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -11,6 +12,17 @@ from unittest.mock import patch, MagicMock
 from scholarposter.notifications.ntfy import NtfyNotifier
 from scholarposter.notifications.signal import SignalNotifier
 from scholarposter.notifications.email import EmailNotifier
+
+
+@contextlib.contextmanager
+def _warnings():
+    """Yield the list of WARNING messages the loguru sink receives."""
+    messages: list[str] = []
+    sink = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+    try:
+        yield messages
+    finally:
+        logger.remove(sink)
 
 
 class TestNtfyNotifier:
@@ -45,8 +57,9 @@ class TestNtfyNotifier:
             side_effect=httpx.ConnectError("refused")
         )
         notifier = NtfyNotifier(topic="test-topic")
-        # Should not raise
-        notifier.notify("bluesky", "123", "error")
+        with _warnings() as messages:
+            notifier.notify("bluesky", "123", "error")  # must not raise
+        assert any("ntfy notification failed" in m and "refused" in m for m in messages)
 
     def test_custom_server(self):
         notifier = NtfyNotifier(topic="mytopic", server="https://ntfy.example.com")
@@ -82,8 +95,9 @@ class TestSignalNotifier:
             phone_number="+1234567890",
             recipients=["+0987654321"],
         )
-        # Should not raise
-        notifier.notify("bluesky", "123", "error")
+        with _warnings() as messages:
+            notifier.notify("bluesky", "123", "error")  # must not raise
+        assert any("Signal notification failed" in m and "refused" in m for m in messages)
 
     @respx.mock
     def test_timestamp_in_message(self):
@@ -122,8 +136,9 @@ class TestEmailNotifier:
                 smtp_host="smtp.test", smtp_port=587,
                 from_addr="a@b.com", to_addr="c@d.com",
             )
-            # Should not raise
-            notifier.notify("bluesky", "123", "error")
+            with _warnings() as messages:
+                notifier.notify("bluesky", "123", "error")  # must not raise
+            assert any("Email notification failed" in m and "refused" in m for m in messages)
 
     def test_port_465_uses_smtp_ssl(self):
         """Port 465 must use SMTP_SSL, not plain SMTP."""
@@ -327,13 +342,15 @@ class TestCheckEnvPermissions:
         from scholarposter.cli import _check_env_permissions
         missing = str(tmp_path / "does_not_exist.secret")
 
-        # Should not raise
-        _check_env_permissions(self._make_cfg(missing), tmp_path / ".env")
+        with _warnings() as messages:
+            _check_env_permissions(self._make_cfg(missing), tmp_path / ".env")  # must not raise
+        assert messages == []
 
     def test_no_cfg_no_error(self, tmp_path):
         from scholarposter.cli import _check_env_permissions
-        # Should not raise
-        _check_env_permissions(None, tmp_path / ".env")
+        with _warnings() as messages:
+            _check_env_permissions(None, tmp_path / ".env")  # must not raise
+        assert messages == []
 
 
 @respx.mock

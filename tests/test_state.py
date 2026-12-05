@@ -133,14 +133,16 @@ class TestFileLocking:
         mgr.release_lock()
 
     def test_release_without_acquire_safe(self, mgr):
-        # Should not raise
+        mgr.release_lock()  # must not raise
+        assert mgr.acquire_lock() is True
         mgr.release_lock()
 
     def test_context_manager(self, mgr):
         with mgr.lock():
-            # Inside lock
             pass
-        # Lock released after context
+        # Lock released after context: a fresh acquire succeeds.
+        assert mgr.acquire_lock() is True
+        mgr.release_lock()
 
     def test_double_acquire_fails(self, state_dir):
         mgr1 = StateManager(state_dir=state_dir)
@@ -603,7 +605,7 @@ def test_concurrent_writes_use_distinct_temp(mgr, state_dir):
     assert all(s.parent == state_dir and s.name != "state.json.tmp" for s in sources)
 
 
-def _leftover_tmp_blocks_nothing(target: Path, write) -> None:
+def _assert_leftover_tmp_blocks_nothing(target: Path, write) -> None:
     """A stale '<target>.tmp' (a directory cannot be opened as a file) must not stop the write."""
     (target.parent / (target.name + ".tmp")).mkdir()
     write()
@@ -611,7 +613,7 @@ def _leftover_tmp_blocks_nothing(target: Path, write) -> None:
 
 
 def test_state_write_ignores_leftover_tmp(mgr, state_dir):
-    _leftover_tmp_blocks_nothing(
+    _assert_leftover_tmp_blocks_nothing(
         state_dir / "state.json", lambda: mgr.update_platform_state("bluesky", PlatformState(last_toot_id=1)))
 
 
@@ -625,27 +627,27 @@ def test_audit_prune_ignores_leftover_tmp(tmp_path):
         with mgr.lock():
             assert mgr.prune_audit() == 1
 
-    _leftover_tmp_blocks_nothing(audit, run)
+    _assert_leftover_tmp_blocks_nothing(audit, run)
 
 
 def test_engagement_write_ignores_leftover_tmp(tmp_path):
     from scholarposter.audit.engagement import _write_records_atomically
     audit = tmp_path / "audit.jsonl"
-    _leftover_tmp_blocks_nothing(audit, lambda: _write_records_atomically(audit, [{"a": 1}]))
+    _assert_leftover_tmp_blocks_nothing(audit, lambda: _write_records_atomically(audit, [{"a": 1}]))
 
 
 def test_discovery_cache_write_ignores_leftover_tmp(tmp_path):
     from scholarposter.discovery.cache import DiscoveryCache
     path = tmp_path / "discovery_cache.json"
     cache = DiscoveryCache(path)
-    _leftover_tmp_blocks_nothing(path, lambda: cache.set("k", {"v": 1}, ttl_hours=1))
+    _assert_leftover_tmp_blocks_nothing(path, lambda: cache.set("k", {"v": 1}, ttl_hours=1))
     assert cache.get("k") == {"v": 1}
 
 
 def test_auth_config_write_ignores_leftover_tmp(tmp_path):
     from scholarposter.auth.cli import _update_config_toml
     cfg = tmp_path / "config.toml"
-    _leftover_tmp_blocks_nothing(cfg, lambda: _update_config_toml(cfg, "https://m.example", "cred"))
+    _assert_leftover_tmp_blocks_nothing(cfg, lambda: _update_config_toml(cfg, "https://m.example", "cred"))
 
 
 def test_config_update_write_ignores_leftover_tmp(tmp_path):
@@ -653,6 +655,6 @@ def test_config_update_write_ignores_leftover_tmp(tmp_path):
     from scholarposter.cli import app
     cfg = tmp_path / "config.toml"
     cfg.write_text('[mastodon]\ninstance = "https://mastodon.social"\ncredentials_file = "c"\n')
-    _leftover_tmp_blocks_nothing(
+    _assert_leftover_tmp_blocks_nothing(
         cfg, lambda: CliRunner().invoke(app, ["config-update", "--config", str(cfg)], catch_exceptions=False))
     assert "config-update" in cfg.read_text()

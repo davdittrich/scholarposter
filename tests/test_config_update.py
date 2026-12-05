@@ -343,7 +343,9 @@ class TestT41RoundTrip:
             .read_bytes()
         )
         parsed = tomllib.loads(data.decode())
-        ScholarposterConfig.model_validate(parsed)  # must not raise
+        cfg = ScholarposterConfig.model_validate(parsed)
+        assert cfg.mastodon.instance == parsed["mastodon"]["instance"]
+        assert cfg.mastodon.instance.startswith("https://")
 
 
     def test_install_uses_packaged_example_without_public_topic(self, tmp_path):
