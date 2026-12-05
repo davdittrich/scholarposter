@@ -19,6 +19,7 @@
 *   Watermark: the last-processed toot ID moves only on a real outcome (see Changed).
 *   Mail: TLS is verified, a login without TLS is refused, and the digest uses the configured port and login. ntfy and Signal HTTP errors are no longer treated as success.
 *   Install: `install.sh` copies the neutral packaged example, creates `config.toml` and `.env` with mode 0600, and leaves the shell rc alone.
+*   Install: `install.sh` now refuses a destination that is the source directory or lies inside it or contains it. Before, a destination on the source deleted the source when `rsync` was missing.
 *   DOIs compare case-insensitively everywhere. BibTeX keys no longer collide, and `doi` and `url` fields are written raw.
 *   Bluesky: mentions and tags follow the atproto reference. A failure on a later chunk rolls back the earlier chunks. Text over 3000 bytes is refused.
 *   LinkedIn: a 401 now marks the token as expired and skips the post. Only 429 and connect errors retry, so a 5xx or a timeout no longer double-posts. A link post without a thumbnail goes out as text.

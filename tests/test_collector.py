@@ -23,6 +23,28 @@ def sample_with_media():
     return json.loads((FIXTURES / "sample_toot_with_media.json").read_text())
 
 
+def _make_toot(**overrides) -> dict:
+    base = {
+        "id": "1",
+        "created_at": "2024-01-15T10:30:00.000Z",
+        "content": "<p>Test</p>",
+        "url": "https://example.com/1",
+        "sensitive": False,
+        "spoiler_text": "",
+        "visibility": "public",
+        "tags": [],
+        "mentions": [],
+        "media_attachments": [],
+        "reblog": None,
+        "poll": None,
+        "in_reply_to_id": None,
+        "in_reply_to_account_id": None,
+        "account": {"id": "789", "username": "user", "acct": "user", "display_name": "User", "url": "https://example.com/@user"},
+    }
+    base.update(overrides)
+    return base
+
+
 class TestStripHtml:
     def test_p_tags_become_double_newline(self):
         html = "<p>First para</p><p>Second para</p>"
@@ -162,79 +184,58 @@ class TestTootToUnifiedPostReplyFields:
 
     collector = MastodonCollector(MagicMock())
 
-    def _make_toot(self, **overrides) -> dict:
-        base = {
-            "id": "1",
-            "created_at": "2024-01-15T10:30:00.000Z",
-            "content": "<p>Test</p>",
-            "url": "https://example.com/1",
-            "sensitive": False,
-            "spoiler_text": "",
-            "visibility": "public",
-            "tags": [],
-            "mentions": [],
-            "media_attachments": [],
-            "reblog": None,
-            "poll": None,
-            "in_reply_to_id": None,
-            "in_reply_to_account_id": None,
-            "account": {"id": "789", "username": "user", "acct": "user", "display_name": "User", "url": "https://example.com/@user"},
-        }
-        base.update(overrides)
-        return base
-
     def test_col_reply_other(self):
-        toot = self._make_toot(in_reply_to_id="123", in_reply_to_account_id="456")
+        toot = _make_toot(in_reply_to_id="123", in_reply_to_account_id="456")
         post = self.collector.toot_to_unified_post(toot)
         assert post.is_reply is True
         assert post.is_self_thread_reply is False
 
     def test_col_reply_self(self):
-        toot = self._make_toot(in_reply_to_id="123", in_reply_to_account_id="789")
+        toot = _make_toot(in_reply_to_id="123", in_reply_to_account_id="789")
         post = self.collector.toot_to_unified_post(toot)
         assert post.is_reply is False
         assert post.is_self_thread_reply is True
 
     def test_col_not_reply(self):
-        toot = self._make_toot(in_reply_to_id=None, in_reply_to_account_id=None)
+        toot = _make_toot(in_reply_to_id=None, in_reply_to_account_id=None)
         post = self.collector.toot_to_unified_post(toot)
         assert post.is_reply is False
         assert post.is_self_thread_reply is False
 
     def test_col_reply_null_account_id(self):
         # Cross-instance: in_reply_to_id set but account unresolvable → treat as other-account reply
-        toot = self._make_toot(in_reply_to_id="123", in_reply_to_account_id=None)
+        toot = _make_toot(in_reply_to_id="123", in_reply_to_account_id=None)
         post = self.collector.toot_to_unified_post(toot)
         assert post.is_reply is True
         assert post.is_self_thread_reply is False
 
     def test_col_reblog_reply(self):
         # Boost of a reply: outer toot in_reply_to_id=None → not classified as reply
-        inner = self._make_toot(in_reply_to_id="999", in_reply_to_account_id="456")
+        inner = _make_toot(in_reply_to_id="999", in_reply_to_account_id="456")
         inner["id"] = "inner1"
-        toot = self._make_toot(reblog=inner, in_reply_to_id=None, in_reply_to_account_id=None)
+        toot = _make_toot(reblog=inner, in_reply_to_id=None, in_reply_to_account_id=None)
         toot["id"] = "outer1"
         post = self.collector.toot_to_unified_post(toot)
         assert post.is_reply is False
         assert post.is_self_thread_reply is False
 
     def test_col_visibility_private(self):
-        toot = self._make_toot(visibility="private")
+        toot = _make_toot(visibility="private")
         post = self.collector.toot_to_unified_post(toot)
         assert post.visibility == "private"
 
     def test_col_visibility_unlisted(self):
         # Non-default value — confirms the field is actually read from the toot dict
-        toot = self._make_toot(visibility="unlisted")
+        toot = _make_toot(visibility="unlisted")
         post = self.collector.toot_to_unified_post(toot)
         assert post.visibility == "unlisted"
 
     def test_col_visibility_reblog_uses_inner(self):
         # For boosts, visibility reflects the ORIGINAL content (source = inner).
         # A boost of a "private" toot must be caught by the "private" filter.
-        inner = self._make_toot(visibility="private")
+        inner = _make_toot(visibility="private")
         inner["id"] = "inner1"
-        toot = self._make_toot(reblog=inner, visibility="public")
+        toot = _make_toot(reblog=inner, visibility="public")
         toot["id"] = "outer1"
         post = self.collector.toot_to_unified_post(toot)
         assert post.visibility == "private"
@@ -242,27 +243,27 @@ class TestTootToUnifiedPostReplyFields:
     def test_col_visibility_unknown_normalizes_to_public(self):
         # Unknown visibility values from non-standard servers must not silently
         # bypass the visibility filters. Normalize to "public" (most permissive default).
-        toot = self._make_toot(visibility="local")
+        toot = _make_toot(visibility="local")
         post = self.collector.toot_to_unified_post(toot)
         assert post.visibility == "public"
 
     def test_col_cw_set(self):
-        toot = self._make_toot(spoiler_text="Content warning text")
+        toot = _make_toot(spoiler_text="Content warning text")
         post = self.collector.toot_to_unified_post(toot)
         assert post.has_content_warning is True
 
     def test_col_cw_empty(self):
-        toot = self._make_toot(spoiler_text="")
+        toot = _make_toot(spoiler_text="")
         post = self.collector.toot_to_unified_post(toot)
         assert post.has_content_warning is False
 
     def test_col_mention_present(self):
-        toot = self._make_toot(mentions=[{"id": "1", "username": "other", "acct": "other", "url": "https://example.com/@other"}])
+        toot = _make_toot(mentions=[{"id": "1", "username": "other", "acct": "other", "url": "https://example.com/@other"}])
         post = self.collector.toot_to_unified_post(toot)
         assert post.has_mention is True
 
     def test_col_mention_empty(self):
-        toot = self._make_toot(mentions=[])
+        toot = _make_toot(mentions=[])
         post = self.collector.toot_to_unified_post(toot)
         assert post.has_mention is False
 
@@ -280,30 +281,9 @@ class TestHashtagFallbackFromText:
 
     collector = MastodonCollector(MagicMock())
 
-    def _make_toot(self, **overrides) -> dict:
-        base = {
-            "id": "1",
-            "created_at": "2024-01-15T10:30:00.000Z",
-            "content": "<p>Test</p>",
-            "url": "https://example.com/1",
-            "sensitive": False,
-            "spoiler_text": "",
-            "visibility": "public",
-            "tags": [],
-            "mentions": [],
-            "media_attachments": [],
-            "reblog": None,
-            "poll": None,
-            "in_reply_to_id": None,
-            "in_reply_to_account_id": None,
-            "account": {"id": "789", "username": "user", "acct": "user", "display_name": "User", "url": "https://example.com/@user"},
-        }
-        base.update(overrides)
-        return base
-
     def test_hashtags_extracted_from_html_when_api_tags_empty(self):
         """Discriminating: tags=[] but HTML has #hashtags → post.hashtags populated."""
-        toot = self._make_toot(
+        toot = _make_toot(
             tags=[],
             content="<p>Paper on #economics and #gametheory</p>",
         )
@@ -313,7 +293,7 @@ class TestHashtagFallbackFromText:
 
     def test_api_tags_used_when_present_no_text_fallback(self):
         """Regression guard: when API tags are present, text fallback is NOT used."""
-        toot = self._make_toot(
+        toot = _make_toot(
             tags=[{"name": "biology"}],
             content="<p>Paper on #economics</p>",
         )
@@ -358,16 +338,12 @@ class TestMimeFromAttachment:
 
 class TestCreatedAtParsing:
     """created_at goes through parse_utc: always aware, bad input fails loudly."""
-    @staticmethod
-    def _toot(**kw):
-        return TestTootToUnifiedPostReplyFields._make_toot(None, **kw)
-
     @pytest.mark.parametrize("raw", ["2024-01-15T10:30:00.000Z", "2024-01-15T10:30:00", "2024-01-15T10:30:00+00:00"])
     def test_string_gives_aware_utc(self, raw):
-        post = MastodonCollector(MagicMock()).toot_to_unified_post(self._toot(created_at=raw))
+        post = MastodonCollector(MagicMock()).toot_to_unified_post(_make_toot(created_at=raw))
         assert post.created_at.utcoffset().total_seconds() == 0
         assert (post.created_at.hour, post.created_at.minute) == (10, 30)
 
     def test_bad_string_raises(self):
         with pytest.raises(ValueError):
-            MastodonCollector(MagicMock()).toot_to_unified_post(self._toot(created_at="yesterday"))
+            MastodonCollector(MagicMock()).toot_to_unified_post(_make_toot(created_at="yesterday"))

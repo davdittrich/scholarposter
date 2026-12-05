@@ -42,9 +42,9 @@ flowchart TD
     E7 -->|yes| E8[Fallback chain]
     E7 -->|no| F
 
-    E8 --> S1[agy CLI]
-    S1 -->|fail| S2[Lemonade]
-    S2 -->|fail| S3[Ollama]
+    E8 --> S1[Lemonade]
+    S1 -->|fail| S2[Ollama]
+    S2 -->|fail| S3[agy CLI]
     S3 -->|fail| S4[Extractive]
     S1 & S2 & S3 & S4 --> F
 
@@ -326,7 +326,7 @@ See [docs/configuration.md](docs/configuration.md) for Signal and email backends
 
 ```
 scholarposter/
-├── cli.py                  # Typer CLI — 7 commands + auth sub-app
+├── cli.py                  # Typer CLI — commands + auth sub-app
 ├── config.py               # Pydantic config models + TOML loading
 ├── models.py               # UnifiedPost, LinkType, card_description/card_title, PostResult
 ├── state.py                # JSON state/cache, file locking, bibliography
@@ -334,9 +334,15 @@ scholarposter/
 ├── filters.py              # Hashtag/content-type filtering, hashtag rules
 ├── agy_client.py           # agy CLI subprocess backend for summarization
 ├── bibliography.py         # BibTeX and Markdown export formatting
+├── doi_norm.py             # DOI normalisation shared by state, discovery and enrichment
+├── data/
+│   └── config.example.toml # Packaged example config (copied by install.sh)
+├── audit/
+│   ├── log.py              # Audit record builder
+│   └── engagement.py       # Bluesky engagement sync
 ├── discovery/              # OpenAlex citation graph discovery
 │   ├── __init__.py         #   CandidatePaper dataclass
-│   ├── graph.py            #   cited_by / cites traversal (httpx sync)
+│   ├── graph.py            #   cited_by / cites / co_cited traversal (httpx sync)
 │   ├── cache.py            #   atomic TTL cache (discovery_cache.json)
 │   ├── ranking.py          #   composite score + top-N ranking
 │   └── digest.py           #   format_table + send_digest (SMTP)
@@ -351,7 +357,7 @@ scholarposter/
 │   ├── html.py             # OG tag extraction, trafilatura body text
 │   ├── pdf.py              # PyMuPDF metadata + pymupdf4llm text
 │   ├── doi.py              # DOI regex detection + Crossref API lookup
-│   ├── summarizer.py       # 4 backends: agy CLI, Lemonade, Ollama, extractive
+│   ├── summarizer.py       # 4 backends: Lemonade, Ollama, agy CLI, extractive
 │   └── media.py            # Image download, resize, JPEG conversion
 ├── adapters/
 │   ├── base.py             # BaseAdapter ABC
@@ -370,7 +376,7 @@ scholarposter/
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `Another instance is already running` | Stale lock | `rm scholarposter.lock` |
+| `Another instance is already running` | Another `scholarposter` command holds `scholarposter.lock` | Wait for it to end (check with `ps aux \| grep scholarposter`). Do not delete the file: the OS drops the lock when the process exits, so a crash leaves no stale lock |
 | `Could not acquire lock` from `sync-engagement` | `run` (or another command) holds `scholarposter.lock` | Retry after it ends; a crash leaves no stale lock, because the OS drops it |
 | No posts, no errors | All toots processed | `scholarposter status` to check |
 | `HTTP 401` on LinkedIn | Token expired (60-day TTL) | Re-run OAuth; see [docs/auth-linkedin.md](docs/auth-linkedin.md) |

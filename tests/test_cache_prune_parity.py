@@ -30,7 +30,7 @@ def test_prune_expired_rule():
     assert set(state.prune_expired(_mixed(), NOW)) == {"valid", "naive_valid"}
 
 
-def test_both_paths_give_one_result(tmp_path, monkeypatch):
+def test_both_paths_give_one_result(tmp_path):
     far = datetime.now(timezone.utc) + timedelta(days=36500)
     past = datetime.now(timezone.utc) - timedelta(days=1)
     cache = {

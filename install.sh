@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # scholarposter installer
 # Usage: ./install.sh [DEST_DIR]   (default: $HOME/scholarposter)
-set -euo pipefail
+set -Eeuo pipefail  # -E: the ERR trap also fires inside sync_dir
 
 trap 'echo "Installation failed at line $LINENO" >&2' ERR
 
 # ── Resolve paths ─────────────────────────────────────────────────────────────
 DEST_DIR="${1:-$HOME/scholarposter}"
 DEST_DIR="$(realpath -m "$DEST_DIR")"           # absolute, may not exist yet
-SOURCE_DIR="$(cd "$(dirname "$0")" && pwd)"     # directory containing this script
+SOURCE_DIR="$(cd "$(dirname "$0")" && pwd -P)"  # directory containing this script
+
+# The copy below deletes DEST before it copies: DEST on or around SOURCE would delete the source.
+if [[ "$DEST_DIR/" == "$SOURCE_DIR/"* || "$SOURCE_DIR/" == "$DEST_DIR/"* ]]; then
+    echo "Error: DEST_DIR ($DEST_DIR) and the source directory ($SOURCE_DIR) must not overlap." >&2
+    exit 1
+fi
 
 echo "Installing scholarposter to: $DEST_DIR"
 
@@ -33,24 +39,23 @@ echo "  Python $PY_VER — OK"
 mkdir -p "$DEST_DIR"
 
 # ── Copy source files ──────────────────────────────────────────────────────────
+sync_dir() {  # sync_dir SRC DEST: make DEST a copy of SRC
+    if command -v rsync &>/dev/null; then
+        rsync -a --delete "$1/" "$2/"
+    else
+        rm -rf "$2"
+        cp -r "$1" "$2"
+    fi
+}
+
 echo "  Copying source files..."
-if command -v rsync &>/dev/null; then
-    rsync -a --delete "$SOURCE_DIR/scholarposter/" "$DEST_DIR/scholarposter/"
-else
-    rm -rf "$DEST_DIR/scholarposter"
-    cp -r "$SOURCE_DIR/scholarposter" "$DEST_DIR/scholarposter"
-fi
+sync_dir "$SOURCE_DIR/scholarposter" "$DEST_DIR/scholarposter"
 
 cp "$SOURCE_DIR/pyproject.toml"      "$DEST_DIR/pyproject.toml"
 cp "$SOURCE_DIR/.env.example"        "$DEST_DIR/.env.example"
 
 # Copy docs (the install banner references them)
-if command -v rsync &>/dev/null; then
-    rsync -a --delete "$SOURCE_DIR/docs/" "$DEST_DIR/docs/"
-else
-    rm -rf "$DEST_DIR/docs"
-    cp -r "$SOURCE_DIR/docs" "$DEST_DIR/docs"
-fi
+sync_dir "$SOURCE_DIR/docs" "$DEST_DIR/docs"
 
 # ── Create / reuse virtualenv ──────────────────────────────────────────────────
 VENV="$DEST_DIR/.venv"
