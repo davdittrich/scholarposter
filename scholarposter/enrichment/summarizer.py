@@ -16,7 +16,7 @@ from sumy.summarizers.kl import KLSummarizer
 from sumy.summarizers.lsa import LsaSummarizer
 
 from scholarposter.config import SummarizationConfig, SummarizerBackend
-from scholarposter.agy_client import AGY_AVAILABLE, AgyUsage, summarize_via_agy
+from scholarposter.agy_client import AGY_AVAILABLE, AgyUsage, BackendDown, summarize_via_agy
 
 _LANGUAGE = "english"
 # Minimum sentence count before extractive summarization is attempted
@@ -192,6 +192,7 @@ def summarize_lemonade(
     POSTs to {host}/v1/chat/completions with system/user messages and ctx_size.
     Auto-loads a model if none is loaded and model is empty.
     Returns the assistant's response text, or None after a WARNING on failure.
+    A transport error (connection, timeout) raises BackendDown instead.
     """
     if not model:
         model = _ensure_lemonade_model(
@@ -217,6 +218,8 @@ def summarize_lemonade(
         )
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"].strip()
+    except httpx.TransportError as exc:
+        raise BackendDown(type(exc).__name__, timeout=isinstance(exc, httpx.TimeoutException)) from exc
     except Exception as exc:
         _fail("lemonade", type(exc).__name__)
         return None
@@ -239,7 +242,8 @@ def summarize_ollama(
 
     POSTs to {host}/api/generate with stream=False, options.num_ctx and, when
     think_off, think=false. A response that still holds "</think>" keeps only
-    the text after the last one. Returns None after a WARNING on failure.
+    the text after the last one. Returns None after a WARNING on failure. A
+    transport error (connection, timeout) raises BackendDown instead.
     """
     body: dict[str, Any] = {
         "model": model,
@@ -253,6 +257,8 @@ def summarize_ollama(
         response = httpx.post(f"{host}/api/generate", json=body, timeout=timeout)
         response.raise_for_status()
         content = response.json()["response"]
+    except httpx.TransportError as exc:
+        raise BackendDown(type(exc).__name__, timeout=isinstance(exc, httpx.TimeoutException)) from exc
     except Exception as exc:
         _fail("ollama", type(exc).__name__)
         return None
@@ -319,11 +325,15 @@ def summarize(
     max_chars: int,
     prompt: str,
     config: SummarizationConfig,
+    down: set[str] | None = None,
 ) -> tuple[Optional[str], Optional[str], Optional[AgyUsage]]:
     """Summarize text with the backends in the given order.
 
     The first non-empty result wins. An empty list returns (None, None, None).
     Result is truncated to max_chars.
+    A backend that raises BackendDown is logged once and added to down; a
+    backend already in down is skipped. extractive is never skipped. The caller
+    owns the set, so it lasts as long as the caller keeps it.
     Returns (text, backend_name, usage) where text is the summary (or None if all backends fail),
     backend_name is the backend used, and usage is an AgyUsage object (if agy was used).
     """
@@ -335,45 +345,54 @@ def summarize(
     used_backend: Optional[str] = None
     usage: Optional[AgyUsage] = None
 
+    down = set() if down is None else down
+
     for b in backends:
-        if b == "agy":
-            if AGY_AVAILABLE:
-                logger.warning("Summarizer: sending text to cloud backend agy")
-            result, usage, reason = summarize_via_agy(
-                text,
-                prompt=prompt,
-                model=config.agy.model,
-                timeout=config.agy.timeout_seconds,
-            )
-            if not result:
-                _fail("agy", reason)
-        elif b == "lemonade":
-            result = summarize_lemonade(
-                _head(text, config.lemonade.ctx_size * _BYTES_PER_TOKEN - prompt_bytes),
-                model=config.lemonade.model,
-                host=config.lemonade.host,
-                prompt=prompt,
-                timeout=config.lemonade.timeout_seconds,
-                preferred_models=config.lemonade.preferred_models,
-                ctx_size=config.lemonade.ctx_size,
-                load_timeout=config.lemonade.load_timeout_seconds,
-            )
-        elif b == "ollama":
-            result = summarize_ollama(
-                _head(text, config.ollama.num_ctx * _BYTES_PER_TOKEN - prompt_bytes),
-                model=config.ollama.model,
-                host=config.ollama.host,
-                prompt=prompt,
-                timeout=config.ollama.timeout_seconds,
-                num_ctx=config.ollama.num_ctx,
-                think_off=config.ollama.think_off,
-            )
-        elif b == "extractive":
-            result = summarize_extractive(
-                text,
-                max_sentences=config.extractive.max_sentences,
-                max_chars=max_chars,
-            )
+        if b != "extractive" and b in down:
+            continue
+        try:
+            if b == "agy":
+                if AGY_AVAILABLE:
+                    logger.warning("Summarizer: sending text to cloud backend agy")
+                result, usage, reason = summarize_via_agy(
+                    text,
+                    prompt=prompt,
+                    model=config.agy.model,
+                    timeout=config.agy.timeout_seconds,
+                )
+                if not result:
+                    _fail("agy", reason)
+            elif b == "lemonade":
+                result = summarize_lemonade(
+                    _head(text, config.lemonade.ctx_size * _BYTES_PER_TOKEN - prompt_bytes),
+                    model=config.lemonade.model,
+                    host=config.lemonade.host,
+                    prompt=prompt,
+                    timeout=config.lemonade.timeout_seconds,
+                    preferred_models=config.lemonade.preferred_models,
+                    ctx_size=config.lemonade.ctx_size,
+                    load_timeout=config.lemonade.load_timeout_seconds,
+                )
+            elif b == "ollama":
+                result = summarize_ollama(
+                    _head(text, config.ollama.num_ctx * _BYTES_PER_TOKEN - prompt_bytes),
+                    model=config.ollama.model,
+                    host=config.ollama.host,
+                    prompt=prompt,
+                    timeout=config.ollama.timeout_seconds,
+                    num_ctx=config.ollama.num_ctx,
+                    think_off=config.ollama.think_off,
+                )
+            elif b == "extractive":
+                result = summarize_extractive(
+                    text,
+                    max_sentences=config.extractive.max_sentences,
+                    max_chars=max_chars,
+                )
+        except BackendDown as exc:
+            _fail(b, exc.reason)
+            down.add(b)
+            continue
 
         if result:
             logger.debug(f"Summarizer: {b} produced {len(result)} chars")

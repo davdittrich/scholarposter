@@ -670,6 +670,40 @@ class TestStage5GuardAmendment:
             mock_summ.assert_not_called()
 
 
+class TestDownSetPersistence:
+    """The pipeline owns the per-run down set and passes it to summarize()."""
+
+    def test_a_backend_down_on_the_first_url_is_skipped_on_the_second(self, state):
+        from scholarposter.agy_client import BackendDown
+        cfg = EnrichmentConfig(
+            crossref=CrossrefConfig(enabled=False),
+            summarization=SummarizationConfig(enabled=True, backends=["lemonade", "extractive"]),
+            url_unshorten=UrlUnshortenConfig(enabled=False),
+        )
+        pipeline = EnrichmentPipeline(config=cfg, cache=state)
+        with (
+            patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, *a, **k: u),
+            patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
+            patch("scholarposter.enrichment.pipeline.httpx.Client",
+                  return_value=_mock_html_client("<html></html>")),
+            patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
+            patch("scholarposter.enrichment.pipeline.extract_body_text", return_value="body"),
+            patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
+            patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                  side_effect=BackendDown("ConnectError")) as lem,
+            patch("scholarposter.enrichment.summarizer.summarize_extractive",
+                  return_value="ext summary") as ext,
+        ):
+            result = pipeline.enrich(make_post(urls=["https://example.com/p1", "https://example.com/p2"]))
+        assert [l.llm_backend_used for l in result.links] == ["extractive", "extractive"]
+        assert lem.call_count == 1
+        assert ext.call_count == 2
+        assert pipeline._down == {"lemonade"}
+
+    def test_a_new_pipeline_starts_with_an_empty_set(self, config, state):
+        assert EnrichmentPipeline(config=config, cache=state)._down == set()
+
+
 class TestEnrichmentMetadataFields:
     """enrichment_path and llm_backend_used are populated by the pipeline."""
 

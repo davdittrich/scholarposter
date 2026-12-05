@@ -1,8 +1,27 @@
 """Tests for scholarposter.agy_client (agy subprocess backend)."""
 from __future__ import annotations
 
-from unittest.mock import patch, MagicMock
+import json
 import subprocess
+from unittest.mock import patch, MagicMock
+
+import pytest
+
+
+def stream(response="ok\n", status="SUCCESS", usage="default"):
+    """NDJSON stdout of one agy call: init event, step_update, then the result event."""
+    if usage == "default":
+        usage = {"total_tokens": 3230}
+    result = {"status": status, "response": response}
+    if usage is not None:
+        result["usage"] = usage
+    events = [{"event": "init", "session": "s1"}, {"event": "step_update", "step": 1},
+              {"event": "result", "result": result}]
+    return "\n".join(json.dumps(e) for e in events) + "\n"
+
+
+def ok(stdout=None):
+    return MagicMock(returncode=0, stdout=stream() if stdout is None else stdout, stderr="")
 
 
 class TestPublicApi:
@@ -25,69 +44,116 @@ class TestPublicApi:
         assert u.is_estimated is True
 
 
+
+class TestBackendDown:
+    def test_carries_reason_and_timeout_flag(self):
+        from scholarposter.agy_client import BackendDown
+        e = BackendDown("ConnectError")
+        assert (e.reason, e.timeout, str(e)) == ("ConnectError", False, "ConnectError")
+        assert BackendDown("x", timeout=True).timeout is True
+
+
 class TestSummarizeViaAgy:
-    def test_returns_text_and_usage_on_success(self):
+    def test_returns_text_and_real_usage_from_the_result_event(self):
         from scholarposter.agy_client import summarize_via_agy, AgyUsage
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        mock_result.stdout = "summary text"
-        mock_result.stderr = ""
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
-             patch("subprocess.run", return_value=mock_result):
+             patch("subprocess.run", return_value=ok()):
+            text, usage, reason = summarize_via_agy("input", "summarize this", timeout=30)
+        assert text == "ok"
+        assert isinstance(usage, AgyUsage)
+        assert usage.tokens_used == 3230
+        assert usage.is_estimated is False
+        assert reason is None
+
+    def test_missing_usage_keeps_the_estimate(self):
+        from scholarposter.agy_client import summarize_via_agy
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok(stream(response="summary text", usage=None))):
             text, usage, _ = summarize_via_agy("input", "summarize this", timeout=30)
         assert text == "summary text"
-        assert isinstance(usage, AgyUsage)
-        assert usage.tokens_used > 0
+        assert usage.tokens_used == (len("summarize this\n\ninput") + len("summary text")) // 4
         assert usage.is_estimated is True
 
-    def test_returns_none_when_agy_unavailable(self):
+    def test_usage_without_total_tokens_keeps_the_estimate(self):
         from scholarposter.agy_client import summarize_via_agy
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok(stream(usage={"input_tokens": 5}))):
+            _, usage, _ = summarize_via_agy("input", "prompt", timeout=30)
+        assert usage.is_estimated is True
+
+    def test_malformed_usage_keeps_the_estimate_and_the_text(self):
+        from scholarposter.agy_client import summarize_via_agy
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok(stream(usage=5))):
+            text, usage, reason = summarize_via_agy("input", "prompt", timeout=30)
+        assert (text, reason) == ("ok", None)
+        assert usage.is_estimated is True
+
+    def test_last_result_event_wins_and_non_json_lines_are_skipped(self):
+        from scholarposter.agy_client import summarize_via_agy
+        first = json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "old"}})
+        out = "banner, not json\n" + first + "\n" + stream(response="new")
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok(out)):
+            assert summarize_via_agy("input", "prompt", timeout=30)[0] == "new"
+
+    def test_status_other_than_success_is_a_failure(self):
+        from scholarposter.agy_client import summarize_via_agy
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok(stream(response="partial", status="ERROR"))):
+            text, usage, reason = summarize_via_agy("input", "prompt", timeout=30)
+        assert (text, usage) == (None, None)
+        assert reason == "status ERROR"
+
+    def test_empty_response_is_a_failure(self):
+        from scholarposter.agy_client import summarize_via_agy
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok(stream(response="  \n"))):
+            assert summarize_via_agy("input", "prompt", timeout=30) == (None, None, "empty content")
+
+    def test_stream_without_a_result_event_is_a_failure(self):
+        from scholarposter.agy_client import summarize_via_agy
+        out = json.dumps({"event": "init"}) + "\n"
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok(out)):
+            assert summarize_via_agy("input", "prompt", timeout=30) == (None, None, "no result event")
+
+    def test_missing_cli_raises_backend_down(self):
+        from scholarposter.agy_client import summarize_via_agy, BackendDown
         with patch("scholarposter.agy_client.AGY_AVAILABLE", False):
-            text, usage, _ = summarize_via_agy("input", "prompt", timeout=30)
-        assert text is None
-        assert usage is None
+            with pytest.raises(BackendDown) as ei:
+                summarize_via_agy("input", "prompt", timeout=30)
+        assert ei.value.timeout is False
 
     def test_returns_none_on_nonzero_exit(self):
         from scholarposter.agy_client import summarize_via_agy
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-        mock_result.stdout = ""
-        mock_result.stderr = "error"
+        mock_result = MagicMock(returncode=1, stdout="", stderr="error")
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", return_value=mock_result):
             text, usage, _ = summarize_via_agy("input", "prompt", timeout=30)
         assert text is None
         assert usage is None
 
-    def test_returns_none_on_timeout(self):
-        from scholarposter.agy_client import summarize_via_agy
+    def test_timeout_raises_backend_down_with_timeout_flag(self):
+        from scholarposter.agy_client import summarize_via_agy, BackendDown
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
              patch("subprocess.run", side_effect=subprocess.TimeoutExpired("agy", 30)):
-            text, usage, _ = summarize_via_agy("input", "prompt", timeout=30)
-        assert text is None
-        assert usage is None
+            with pytest.raises(BackendDown) as ei:
+                summarize_via_agy("input", "prompt", timeout=30)
+        assert ei.value.timeout is True
 
     def test_passes_model_flag_when_set(self):
         from scholarposter.agy_client import summarize_via_agy
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        mock_result.stdout = "result"
-        mock_result.stderr = ""
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
-             patch("subprocess.run", return_value=mock_result) as mock_run:
+             patch("subprocess.run", return_value=ok()) as mock_run:
             summarize_via_agy("input", "prompt", model="gemini-2.5-flash", timeout=30)
         cmd = mock_run.call_args[0][0]
-        assert "--model" in cmd
-        assert "gemini-2.5-flash" in cmd
+        assert cmd[cmd.index("--model") + 1] == "gemini-2.5-flash"
 
     def test_runs_sandboxed_with_cwd_in_add_dir(self):
         from scholarposter.agy_client import summarize_via_agy
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        mock_result.stdout = "result"
-        mock_result.stderr = ""
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
-             patch("subprocess.run", return_value=mock_result) as mock_run:
+             patch("subprocess.run", return_value=ok()) as mock_run:
             summarize_via_agy("input", "prompt", timeout=30)
         cmd = mock_run.call_args[0][0]
         add_dir = cmd[cmd.index("--add-dir") + 1]
@@ -95,16 +161,30 @@ class TestSummarizeViaAgy:
         assert "--sandbox" in cmd
         assert cmd[cmd.index("--mode") + 1] == "plan"
 
+    def test_prompt_and_text_go_to_stdin_as_one_stream_json_line(self):
+        from scholarposter.agy_client import summarize_via_agy
+        text = "SECRETPAPERTOKEN line one\nline two"
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+             patch("subprocess.run", return_value=ok()) as mock_run:
+            summarize_via_agy(text, "the prompt", timeout=30)
+        cmd = mock_run.call_args[0][0]
+        line = mock_run.call_args.kwargs["input"]
+        assert json.loads(line) == {"event": "user", "message": {"content": f"the prompt\n\n{text}"}}
+        assert "\n" not in line
+        assert cmd[cmd.index("--print") + 1] == ""
+        assert cmd[cmd.index("--input-format") + 1] == "stream-json"
+        assert cmd[cmd.index("--output-format") + 1] == "stream-json"
+        assert not any("SECRETPAPERTOKEN" in a or "the prompt" in a for a in cmd)
+
 
 class TestLengthNote:
     """agy sometimes appends a length note such as '*(152 characters)*'."""
 
     @staticmethod
-    def _run(stdout: str):
+    def _run(response: str):
         from scholarposter.agy_client import summarize_via_agy
-        mock_result = MagicMock(returncode=0, stdout=stdout, stderr="")
         with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
-             patch("subprocess.run", return_value=mock_result):
+             patch("subprocess.run", return_value=ok(stream(response=response))):
             return summarize_via_agy("input", "prompt", timeout=30)[0]
 
     def test_strips_asterisk_note_after_blank_line(self):
@@ -124,29 +204,40 @@ class TestFailureReason:
     """summarize_via_agy returns why it failed and never logs: summarize() owns the log."""
 
     @staticmethod
-    def _run(*, available=True, run=None):
+    def _call(*, available=True, run=None):
+        """Run the call with a loguru sink. Returns (result or BackendDown, messages)."""
         from loguru import logger
-        from scholarposter.agy_client import summarize_via_agy
+        from scholarposter.agy_client import summarize_via_agy, BackendDown
         messages = []
         lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
         try:
             with patch("scholarposter.agy_client.AGY_AVAILABLE", available), \
                  patch("subprocess.run", **(run or {})):
-                text, usage, reason = summarize_via_agy("input", "prompt", timeout=30)
+                try:
+                    out = summarize_via_agy("input", "prompt", timeout=30)
+                except BackendDown as e:
+                    out = e
         finally:
             logger.remove(lid)
-        assert (text, usage) == (None, None)
         assert messages == []
+        return out
+
+    @classmethod
+    def _run(cls, **kw):
+        text, usage, reason = cls._call(**kw)
+        assert (text, usage) == (None, None)
         return reason
 
     def test_not_installed(self):
-        assert self._run(available=False) == "CLI not found on PATH"
+        assert self._call(available=False).reason == "CLI not found on PATH"
 
     def test_file_not_found_has_the_same_reason(self):
-        assert self._run(run={"side_effect": FileNotFoundError()}) == "CLI not found on PATH"
+        e = self._call(run={"side_effect": FileNotFoundError()})
+        assert (e.reason, e.timeout) == ("CLI not found on PATH", False)
 
     def test_timeout(self):
-        assert self._run(run={"side_effect": subprocess.TimeoutExpired("agy", 30)}) == "timed out after 30s"
+        e = self._call(run={"side_effect": subprocess.TimeoutExpired("agy", 30)})
+        assert (e.reason, e.timeout) == ("timed out after 30s", True)
 
     def test_generic_error_names_the_class_only(self):
         assert self._run(run={"side_effect": RuntimeError("secret prompt text")}) == "RuntimeError"
@@ -156,11 +247,9 @@ class TestFailureReason:
         assert self._run(run={"return_value": r}) == "exited 2: bad flag"
 
     def test_empty_output(self):
-        r = MagicMock(returncode=0, stdout="*(150 characters)*", stderr="")
-        assert self._run(run={"return_value": r}) == "empty content"
+        assert self._run(run={"return_value": ok(stream(response="*(150 characters)*"))}) == "empty content"
 
     def test_success_has_no_reason(self):
         from scholarposter.agy_client import summarize_via_agy
-        r = MagicMock(returncode=0, stdout="ok", stderr="")
-        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), patch("subprocess.run", return_value=r):
+        with patch("scholarposter.agy_client.AGY_AVAILABLE", True), patch("subprocess.run", return_value=ok()):
             assert summarize_via_agy("input", "prompt", timeout=30)[2] is None

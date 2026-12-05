@@ -105,9 +105,9 @@ pipeline.py Stage 5 -> summarize(text, backends, ...)   (cuts text to 50,000 byt
 ### Config (`scholarposter/config.py`)
 
 *   `backends: list[SummarizerBackend]` replaces `backend`. `SummarizerBackend = Literal["lemonade", "ollama", "agy", "extractive"]`. Default `["lemonade", "ollama", "agy", "extractive"]`. A validator rejects duplicates (`ValueError`, which pydantic wraps into `ValidationError`). An unknown name also fails as `ValidationError`. `[]` is valid and makes `summarize()` return `(None, None, None)`.
-*   `GeminiSummarizationConfig` becomes `AgySummarizationConfig`, and the field `gemini` becomes `agy`. Timeout stays 30 s.
+*   `GeminiSummarizationConfig` becomes `AgySummarizationConfig`, and the field `gemini` becomes `agy`. Timeout is 90 s (cloud calls took 24 to 49 s; `config.py`).
 *   A `model_validator(mode="before")` rejects the keys `backend` and `gemini`. It checks `isinstance(data, dict)` first and raises `ConfigError` (as `DiscoveryConfig` already does from a validator; pydantic does not wrap it). The message is one constant: `[enrichment.summarization]: 'backend' is now 'backends' (a list, for example ["lemonade", "ollama", "agy", "extractive"]) and the 'gemini' table is now 'agy'`.
-*   Lemonade defaults: `model = "LFM3-1.7B-GGUF"`, `host = "http://127.0.0.1:13305"`, `ctx_size = 32768`. Ollama defaults: `model = "hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M"`, new `num_ctx = 32768`, new `think_off = true`. `preferred_models` and all timeouts stay (Lemonade 60 s call and 180 s `load_timeout_seconds` for the auto-loader only; Ollama 30 s; `agy` 30 s).
+*   Lemonade defaults: `model = "LFM3-1.7B-GGUF"`, `host = "http://127.0.0.1:13305"`, `ctx_size = 32768`. Ollama defaults: `model = "hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M"`, new `num_ctx = 32768`, new `think_off = true`. `preferred_models` and all timeouts stay (Lemonade 60 s call and 180 s `load_timeout_seconds` for the auto-loader only; Ollama 30 s; `agy` 90 s).
 *   **Why 32768.** The input cap stays 50,000 bytes. At the spike's 4 bytes per token (one English text) that is about 13,000 tokens. Math-heavy or non-English text can reach 2 bytes per token, about 25,000 tokens, which still fits. The spike tested only 131072. The live check (Verification Plan, step 1) measures 32768.
 
 ### One owner for "rejected config" (`scholarposter/cli.py`)

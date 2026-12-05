@@ -244,11 +244,14 @@ curl http://127.0.0.1:13305/v1/models  # currently loaded
 ## agy (cloud)
 
 scholarposter calls the [agy (Antigravity CLI)](https://github.com/davdittrich/agy)
-via `agy --print` for non-interactive summarization. agy sends the text to a cloud
+for non-interactive summarization. agy sends the text to a cloud
 service, which summarizes it. The call runs in an empty temporary
 directory with `--sandbox --mode plan`: the sandbox restricts terminal access and
-plan mode keeps agy from acting on the text. The page text still appears in the
-process list as an argument while the call runs.
+plan mode keeps agy from acting on the text. The prompt and the text go to agy on
+stdin as one stream-json line (`--print "" --input-format stream-json
+--output-format stream-json`), so they do not appear in the process list. The
+summary is the `response` of the last `result` event, and the call counts it only
+when `result.status` is `SUCCESS`.
 
 ### Install
 
@@ -283,7 +286,7 @@ backends = ["agy", "extractive"]
 
 [enrichment.summarization.agy]
 model = "gemini-4-hydrogen-low"    # Hydrogen tier, low effort; or "" for CLI default
-timeout_seconds = 90               # whole agy process; cloud calls take 25 to 50 s
+timeout_seconds = 90               # per call; cloud calls take 25 to 50 s
 ```
 
 ### Model selection
@@ -296,8 +299,17 @@ timeout_seconds = 90               # whole agy process; cloud calls take 25 to 5
 
 ### Graceful degradation
 
-If the `agy` binary is not on PATH, the agy backend logs a WARNING, returns `None`,
-and the list continues to the next entry. No crash.
+If the `agy` binary is not on PATH, or a call times out, the agy backend logs one
+WARNING and the list continues to the next entry. No crash. Either failure marks
+the backend as down: for the rest of the run (one `run`, `retry` or `enrich` command) the
+summarizer skips it, so a later link does not repeat the failed call. Any other
+failure (a bad `result.status`, an empty reply, a non-zero exit) fails that call
+only.
+
+Lemonade and Ollama behave the same way. A connection error or a timeout marks the
+backend as down for the rest of the run. An empty reply, an HTTP error status or
+"no model available" does not. `extractive` is never skipped. A slow single call
+can therefore mark a healthy backend as down until the run ends.
 
 ---
 

@@ -25,6 +25,7 @@ class EnrichmentPipeline:
     def __init__(self, config: EnrichmentConfig, cache: StateManager):
         self._cfg = config
         self._cache = cache
+        self._down: set[str] = set()  # summarizer backends that failed hard; lasts as long as this pipeline
 
     def enrich(self, post: UnifiedPost) -> UnifiedPost:
         """Run the enrichment pipeline on each URL in the post."""
@@ -114,6 +115,7 @@ class EnrichmentPipeline:
                     max_chars=self._cfg.summarization.max_chars,
                     prompt=self._cfg.summarization.prompt,
                     config=self._cfg.summarization,
+                    down=self._down,
                 )
                 if summary_text:
                     path.append("stage_5_summarize")

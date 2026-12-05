@@ -85,18 +85,28 @@ class TestSummarizeOllama:
             )
         assert result == "Ollama summary text."
 
-    def test_returns_none_on_timeout(self) -> None:
-        with patch("httpx.post", side_effect=httpx.TimeoutException("timeout")):
-            result = summarize_ollama(
-                "some text",
-                model="gemma3:9b",
-                host="http://localhost:11434",
-                prompt="Summarize:",
-                timeout=30,
-                num_ctx=32768,
-                think_off=True,
-            )
-        assert result is None
+    def test_timeout_raises_backend_down_with_timeout_flag(self) -> None:
+        from scholarposter.agy_client import BackendDown
+        with patch("httpx.post", side_effect=httpx.ReadTimeout("timeout")):
+            with pytest.raises(BackendDown) as ei:
+                summarize_ollama(
+                    "some text",
+                    model="gemma3:9b",
+                    host="http://localhost:11434",
+                    prompt="Summarize:",
+                    timeout=30,
+                    num_ctx=32768,
+                    think_off=True,
+                )
+        assert (ei.value.reason, ei.value.timeout) == ("ReadTimeout", True)
+
+    def test_connect_error_raises_backend_down_without_timeout_flag(self) -> None:
+        from scholarposter.agy_client import BackendDown
+        with patch("httpx.post", side_effect=httpx.ConnectError("refused")):
+            with pytest.raises(BackendDown) as ei:
+                summarize_ollama("t", model="m", host="http://h", prompt="p",
+                                 timeout=30, num_ctx=32768, think_off=True)
+        assert (ei.value.reason, ei.value.timeout) == ("ConnectError", False)
 
     def test_returns_none_on_http_error(self) -> None:
         with patch("httpx.post", side_effect=httpx.HTTPError("error")):
@@ -464,14 +474,19 @@ class TestSummarizeLemonade:
         assert result is None
 
     @respx.mock
-    def test_returns_none_on_timeout(self) -> None:
+    @pytest.mark.parametrize("exc, timeout", [
+        (httpx.ReadTimeout("t"), True),
+        (httpx.ConnectTimeout("t"), True),
+        (httpx.ConnectError("refused"), False),
+    ])
+    def test_transport_error_raises_backend_down(self, exc, timeout) -> None:
         import respx as _respx
-        _respx.post("http://127.0.0.1:8000/v1/chat/completions").mock(
-            side_effect=httpx.TimeoutException("timeout")
-        )
-        result = summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=1, ctx_size=32768)
-        assert result is None
+        from scholarposter.agy_client import BackendDown
+        _respx.post("http://127.0.0.1:8000/v1/chat/completions").mock(side_effect=exc)
+        with pytest.raises(BackendDown) as ei:
+            summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
+                               prompt="Summarize:", timeout=1, ctx_size=32768)
+        assert (ei.value.reason, ei.value.timeout) == (type(exc).__name__, timeout)
 
     @respx.mock
     def test_auto_detects_model_when_empty(self) -> None:
@@ -807,13 +822,16 @@ class TestAgyFailureLogOwner:
         from loguru import logger
         messages, lid = _warnings()
         config = SummarizationConfig(backends=["agy"], max_chars=500)
+        down: set[str] = set()
         try:
             with patch("scholarposter.agy_client.AGY_AVAILABLE", available), \
                  patch("subprocess.run", **run):
-                out = summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:", config=config)
+                out = summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:",
+                                config=config, down=down)
         finally:
             logger.remove(lid)
         assert out == (None, None, None)
+        assert down == {"agy"}
         return [m for m in messages if "agy" in m and "sending text" not in m]
 
     def test_not_installed_logs_once(self) -> None:
@@ -826,19 +844,161 @@ class TestAgyFailureLogOwner:
         got = self._failures(run={"side_effect": subprocess.TimeoutExpired("agy", 1)})
         assert got == [f"Summarizer: agy failed: timed out after {SummarizationConfig().agy.timeout_seconds}s"]
 
-    def test_success_logs_no_failure(self) -> None:
-        from unittest.mock import MagicMock
+    def test_bad_status_logs_once_and_does_not_mark_down(self) -> None:
+        import json
         from loguru import logger
         messages, lid = _warnings()
         config = SummarizationConfig(backends=["agy"], max_chars=500)
+        down: set[str] = set()
+        out_line = json.dumps({"event": "result", "result": {"status": "ERROR", "response": "x"}})
         try:
             with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
-                 patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="ok", stderr="")):
+                 patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=out_line, stderr="")):
+                out = summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:",
+                                config=config, down=down)
+        finally:
+            logger.remove(lid)
+        assert out == (None, None, None)
+        assert down == set()
+        assert [m for m in messages if "failed" in m] == ["Summarizer: agy failed: status ERROR"]
+
+    def test_success_logs_no_failure(self) -> None:
+        import json
+        from loguru import logger
+        messages, lid = _warnings()
+        config = SummarizationConfig(backends=["agy"], max_chars=500)
+        stdout = json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "ok\n"}}) + "\n"
+        try:
+            with patch("scholarposter.agy_client.AGY_AVAILABLE", True), \
+                 patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=stdout, stderr="")):
                 out = summarize(MULTI_SENTENCE_TEXT, backends=["agy"], max_chars=500, prompt="Sum:", config=config)
         finally:
             logger.remove(lid)
         assert out[:2] == ("ok", "agy")
         assert not any("failed" in m for m in messages), messages
+
+
+class TestDownSet:
+    """A backend that raises BackendDown is skipped for the rest of the run."""
+
+    ALL = ["lemonade", "ollama", "agy", "extractive"]
+
+    def _cfg(self, backends=None) -> SummarizationConfig:
+        cfg = SummarizationConfig(backends=backends or self.ALL, max_chars=500)
+        cfg.lemonade.model = "m"  # model="" would read a dead server as "no model available"
+        return cfg
+
+    def _sum(self, cfg, down, **patches):
+        defaults = {
+            "summarize_lemonade": None, "summarize_ollama": None,
+            "summarize_via_agy": (None, None, "x"), "summarize_extractive": None,
+        }
+        defaults.update(patches)
+        mocks = {
+            k: MagicMock(side_effect=v) if isinstance(v, BaseException) else MagicMock(return_value=v)
+            for k, v in defaults.items()
+        }
+        with patch.multiple("scholarposter.enrichment.summarizer", **mocks):
+            out = summarize(MULTI_SENTENCE_TEXT, backends=cfg.backends, max_chars=500,
+                            prompt="Sum:", config=cfg, down=down)
+        return out, mocks
+
+    def test_backend_down_is_logged_once_added_and_the_chain_moves_on(self) -> None:
+        from loguru import logger
+        from scholarposter.agy_client import BackendDown
+        messages, lid = _warnings()
+        down: set[str] = set()
+        try:
+            out, mocks = self._sum(self._cfg(), down,
+                                   summarize_lemonade=BackendDown("ConnectError"),
+                                   summarize_ollama="local")
+        finally:
+            logger.remove(lid)
+        assert out[:2] == ("local", "ollama")
+        assert down == {"lemonade"}
+        assert [m for m in messages if "lemonade" in m] == ["Summarizer: lemonade failed: ConnectError"]
+
+    def test_backend_down_is_reexported_by_summarizer(self) -> None:
+        import scholarposter.enrichment.summarizer as mod
+        from scholarposter.agy_client import BackendDown
+        assert mod.BackendDown is BackendDown
+
+    def test_a_skipped_backend_is_not_called(self) -> None:
+        out, mocks = self._sum(self._cfg(), {"lemonade"}, summarize_ollama="local")
+        mocks["summarize_lemonade"].assert_not_called()
+        assert out[:2] == ("local", "ollama")
+
+    def test_a_skipped_agy_neither_runs_nor_warns_about_the_cloud(self) -> None:
+        from loguru import logger
+        messages, lid = _warnings()
+        try:
+            with patch("scholarposter.enrichment.summarizer.AGY_AVAILABLE", True):
+                out, mocks = self._sum(self._cfg(["agy", "extractive"]), {"agy"}, summarize_extractive="ext")
+        finally:
+            logger.remove(lid)
+        mocks["summarize_via_agy"].assert_not_called()
+        assert not any("cloud" in m for m in messages), messages
+        assert out[:2] == ("ext", "extractive")
+
+    def test_extractive_is_never_skipped(self) -> None:
+        out, mocks = self._sum(self._cfg(["extractive"]), {"extractive"}, summarize_extractive="ext")
+        mocks["summarize_extractive"].assert_called_once()
+        assert out[:2] == ("ext", "extractive")
+
+    def test_without_a_set_summarize_still_runs(self) -> None:
+        from scholarposter.agy_client import BackendDown
+        cfg = self._cfg()
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", side_effect=BackendDown("x")), \
+             patch("scholarposter.enrichment.summarizer.summarize_ollama", return_value="local"):
+            out = summarize(MULTI_SENTENCE_TEXT, backends=cfg.backends, max_chars=500, prompt="Sum:", config=cfg)
+        assert out[:2] == ("local", "ollama")
+
+    def test_the_set_persists_across_two_calls(self) -> None:
+        from scholarposter.agy_client import BackendDown
+        cfg = self._cfg(["lemonade", "extractive"])
+        down: set[str] = set()
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                   side_effect=BackendDown("ConnectError")) as lem, \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            for _ in range(2):
+                summarize(MULTI_SENTENCE_TEXT, backends=cfg.backends, max_chars=500,
+                          prompt="Sum:", config=cfg, down=down)
+        assert lem.call_count == 1
+
+    @pytest.mark.parametrize("backend, target", [
+        ("lemonade", "scholarposter.enrichment.summarizer.httpx.post"),
+        ("ollama", "scholarposter.enrichment.summarizer.httpx.post"),
+    ])
+    @pytest.mark.parametrize("exc", [httpx.ConnectError("refused"), httpx.ReadTimeout("slow")])
+    def test_transport_error_marks_a_local_backend_down(self, backend, target, exc) -> None:
+        cfg = self._cfg([backend, "extractive"])
+        down: set[str] = set()
+        with patch(target, side_effect=exc), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            out = summarize(MULTI_SENTENCE_TEXT, backends=cfg.backends, max_chars=500,
+                            prompt="Sum:", config=cfg, down=down)
+        assert out[:2] == ("ext", "extractive")
+        assert down == {backend}
+
+    def test_bad_input_does_not_mark_a_backend_down(self) -> None:
+        import scholarposter.enrichment.summarizer as mod
+        cfg = self._cfg(["lemonade", "ollama", "extractive"])
+        down: set[str] = set()
+        empty = httpx.Response(200, json={"choices": [{"message": {"content": " "}}]},
+                               request=httpx.Request("POST", "http://h"))
+        bad = httpx.Response(400, text="bad", request=httpx.Request("POST", "http://h"))
+        with patch("scholarposter.enrichment.summarizer.httpx.post", side_effect=[empty, bad]), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            summarize(MULTI_SENTENCE_TEXT, backends=cfg.backends, max_chars=500,
+                      prompt="Sum:", config=cfg, down=down)
+        assert down == set()
+        cfg2 = SummarizationConfig(backends=["lemonade", "extractive"], max_chars=500)
+        cfg2.lemonade.model = ""
+        with patch.object(mod, "_ensure_lemonade_model", return_value=""), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            summarize(MULTI_SENTENCE_TEXT, backends=cfg2.backends, max_chars=500,
+                      prompt="Sum:", config=cfg2, down=down)
+        assert down == set()
 
 
 class TestCut:
