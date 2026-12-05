@@ -174,6 +174,7 @@ class PostResult(BaseModel):
     post_url: Optional[str] = None
     error: Optional[str] = None
     retryable: bool = False
+    auth_expired: bool = False
     chunk_count: int = 1
 
     @property

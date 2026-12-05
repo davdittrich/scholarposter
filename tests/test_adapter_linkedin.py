@@ -1,7 +1,9 @@
 """Tests for scholarposter.adapters.linkedin"""
+import json
 from datetime import datetime, timezone
 from unittest.mock import patch
 import httpx
+import pytest
 import respx
 from scholarposter.adapters.linkedin import LinkedInAdapter
 from scholarposter.config import EnrichmentConfig, MediaConfig, ThumbnailFallbackConfig
@@ -66,12 +68,13 @@ class TestLinkedInAdapter:
     @respx.mock
     def test_api_failure_returns_failed(self):
         respx.post("https://api.linkedin.com/rest/posts").mock(
-            return_value=httpx.Response(401, json={"message": "Unauthorized"})
+            return_value=httpx.Response(400, json={"message": "Bad request"})
         )
         adapter = LinkedInAdapter(access_token="test_token", owner_urn="urn:li:person:abc123")
         post = make_post("Test post")
         result = adapter.post(post)
         assert result.status == PostStatus.FAILED
+        assert result.retryable is False
 
     @respx.mock
     def test_image_upload_flow(self):
@@ -160,7 +163,7 @@ class TestCardDescriptionInPayload:
                 description="OG Desc",
             )],
         )
-        payload = adapter._build_payload(post, image_urn=None)
+        payload = adapter._build_payload(post, image_urn=None, article_thumbnail_urn="urn:li:image:T")
         # DOI link → card_description uses crossref_abstract
         assert payload["content"]["article"]["description"] == "Crossref Abstract"
         assert payload["content"]["article"]["title"] == "Crossref Title"
@@ -180,7 +183,7 @@ class TestCardDescriptionInPayload:
                                crossref_title="DOI Paper", crossref_abstract="DOI Abstract"),
             ],
         )
-        payload = adapter._build_payload(post, image_urn=None)
+        payload = adapter._build_payload(post, image_urn=None, article_thumbnail_urn="urn:li:image:T")
         assert payload["content"]["article"]["source"] == "https://doi.org/10.1000/x"
 
 
@@ -210,7 +213,7 @@ class TestArticleThumbnailAndTitle:
             links=[LinkEnrichment(original_url="https://example.com/paper")],
         )
         # No title, no crossref_title → card_title == ""
-        payload = adapter._build_payload(post, image_urn=None, article_thumbnail_urn=None)
+        payload = adapter._build_payload(post, image_urn=None, article_thumbnail_urn="urn:li:image:T")
         article = payload["content"]["article"]
         assert "title" in article, "title key must always be present"
         assert article["title"] == "example.com"
@@ -230,14 +233,21 @@ class TestArticleThumbnailAndTitle:
                 crossref_title="Paper X",
             )],
         )
-        payload = adapter._build_payload(post, image_urn=None, article_thumbnail_urn=None)
+        payload = adapter._build_payload(post, image_urn=None, article_thumbnail_urn="urn:li:image:T")
         assert payload["content"]["article"]["title"] == "Paper X"
 
-    # ── test 3: thumbnailUrl must NOT appear; bytes=None → FAILED ────────────
+    # ── test 3: thumbnailUrl must NOT appear; bytes=None → text-only ─────────
 
+    @respx.mock
     def test_article_no_thumbnailUrl_field(self):
-        """Discriminating: OLD sets thumbnailUrl; NEW must not; also FAILED when bytes=None."""
-        adapter = self._adapter()
+        """Discriminating: OLD sets thumbnailUrl; NEW must not; no bytes → no article block."""
+        route = respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:X"})
+        )
+        adapter = LinkedInAdapter(
+            access_token="tok", owner_urn="urn:li:person:test", media_config=MediaConfig(enabled=True),
+            enrichment_cfg=EnrichmentConfig(thumbnail_fallback=ThumbnailFallbackConfig(enabled=False)),
+        )
         link = LinkEnrichment(
             original_url="https://example.com/paper",
             thumbnail_url="https://example.com/img.jpg",
@@ -245,8 +255,8 @@ class TestArticleThumbnailAndTitle:
         )
         post = make_post("link post", links=[link])
         result = adapter.post(post)
-        assert result.status == PostStatus.FAILED
-        assert result.error and "thumbnail" in result.error.lower()
+        assert result.status == PostStatus.POSTED
+        assert "thumbnailUrl" not in route.calls[0].request.content.decode()
 
     # ── test 4: thumbnail uploaded → article["thumbnail"] = urn ─────────────
 
@@ -293,8 +303,12 @@ class TestArticleThumbnailAndTitle:
 
     # ── test 6: bytes=None, fallback disabled → FAILED (T-47) ───────────────
 
-    def test_article_no_bytes_returns_failed(self):
-        """Discriminating: link present, bytes=None, fallback disabled → FAILED before posts API."""
+    @respx.mock
+    def test_article_no_bytes_posts_text_only(self):
+        """Link present, bytes=None, fallback disabled → POSTED text-only (no article block)."""
+        route = respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:X"})
+        )
         link = LinkEnrichment(
             original_url="https://example.com/paper",
             thumbnail_bytes=None,
@@ -306,27 +320,29 @@ class TestArticleThumbnailAndTitle:
             enrichment_cfg=EnrichmentConfig(thumbnail_fallback=ThumbnailFallbackConfig(enabled=False)),
         )
         post = make_post("link post", links=[link])
-        with patch("scholarposter.adapters.linkedin.httpx.Client") as mock_client:
-            result = adapter.post(post)
-            mock_client.assert_not_called()
-        assert result.status == PostStatus.FAILED
-        assert result.error and "thumbnail" in result.error.lower()
+        result = adapter.post(post)
+        assert result.status == PostStatus.POSTED
+        assert "content" not in json.loads(route.calls[0].request.content)
 
-    # ── test 7: media.enabled=False → FAILED with "media.enabled=False" ──────
+    # ── test 7: media.enabled=False → text-only ──────
 
-    def test_article_media_disabled_returns_failed(self):
-        """Discriminating: media disabled → FAILED before posts API."""
+    @respx.mock
+    def test_article_media_disabled_posts_text_only(self):
+        """Media disabled → POSTED text-only, no thumbnail upload."""
+        route = respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:X"})
+        )
         link = LinkEnrichment(
             original_url="https://example.com/paper",
             thumbnail_bytes=b"IMGDATA",
         )
         adapter = self._adapter(media_enabled=False)
         post = make_post("link post", links=[link])
-        with patch("scholarposter.adapters.linkedin.httpx.Client") as mock_client:
+        with patch.object(adapter, "_upload_image") as mock_up:
             result = adapter.post(post)
-            mock_client.assert_not_called()
-        assert result.status == PostStatus.FAILED
-        assert result.error and "media.enabled=False" in result.error
+        mock_up.assert_not_called()
+        assert result.status == PostStatus.POSTED
+        assert "content" not in json.loads(route.calls[0].request.content)
 
 
 class TestThumbnailFallback:
@@ -374,30 +390,34 @@ class TestThumbnailFallback:
                     adapter.post(post)
         mock_gen.assert_not_called()
 
-    def test_media_disabled_no_thumbnail_returns_failed(self):
-        """T-48: media.enabled=False, no thumbnail → early-return FAILED before fallback."""
+    @respx.mock
+    def test_media_disabled_no_thumbnail_posts_text_only(self):
+        """T-48: media.enabled=False, no thumbnail → text-only post, fallback never runs."""
+        route = respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:X"})
+        )
         link = LinkEnrichment(original_url="https://example.com/paper", thumbnail_bytes=None)
         adapter = self._adapter(media_enabled=False)
         post = make_post("link post", links=[link])
         with patch("scholarposter.adapters.linkedin.generate_card_thumbnail") as mock_gen:
-            with patch("scholarposter.adapters.linkedin.httpx.Client") as mock_client:
-                result = adapter.post(post)
-                mock_client.assert_not_called()
+            result = adapter.post(post)
         mock_gen.assert_not_called()
-        assert result.status == PostStatus.FAILED
-        assert result.error and "media.enabled=False" in result.error
+        assert result.status == PostStatus.POSTED
+        assert "content" not in json.loads(route.calls[0].request.content)
 
-    def test_fallback_exception_caught_returns_failed(self):
-        """T-54: generate_card_thumbnail raises → caught; fail-fast returns FAILED."""
+    @respx.mock
+    def test_fallback_exception_caught_posts_text_only(self):
+        """T-54: generate_card_thumbnail raises → caught; the post goes out text-only."""
+        route = respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:X"})
+        )
         link = LinkEnrichment(original_url="https://example.com/paper", thumbnail_bytes=None)
         adapter = self._adapter()
         post = make_post("link post", links=[link])
         with patch("scholarposter.adapters.linkedin.generate_card_thumbnail", side_effect=RuntimeError("bad")):
-            with patch("scholarposter.adapters.linkedin.httpx.Client") as mock_client:
-                result = adapter.post(post)
-                mock_client.assert_not_called()
-        assert result.status == PostStatus.FAILED
-        assert result.error and "thumbnail" in result.error.lower()
+            result = adapter.post(post)
+        assert result.status == PostStatus.POSTED
+        assert "content" not in json.loads(route.calls[0].request.content)
 
     @respx.mock
     def test_text_only_post_no_links_proceeds(self):
@@ -409,3 +429,66 @@ class TestThumbnailFallback:
         post = make_post("text only post with no links")
         result = adapter.post(post)
         assert result.status == PostStatus.POSTED
+
+
+class TestClassification:
+    """P10: 401 is auth_expired and skipped; only 429 and connect errors retry; escape before the 3000 cut."""
+
+    @staticmethod
+    def _adapter() -> LinkedInAdapter:
+        return LinkedInAdapter(access_token="tok", owner_urn="urn:li:person:abc123")
+
+    @respx.mock
+    def test_401_sets_auth_expired_and_skips(self):
+        respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(401, json={"message": "Unauthorized"})
+        )
+        result = self._adapter().post(make_post("Test post"))
+        assert result.status == PostStatus.SKIPPED
+        assert result.auth_expired is True
+
+    @respx.mock
+    def test_read_timeout_posts_once(self):
+        route = respx.post("https://api.linkedin.com/rest/posts").mock(
+            side_effect=[httpx.ReadTimeout("slow"), httpx.Response(503)]
+        )
+        result = self._adapter().post(make_post("Test post"))
+        assert route.call_count == 1
+        assert result.status == PostStatus.FAILED
+        assert result.retryable is False
+
+    @respx.mock
+    def test_5xx_is_not_retryable(self):
+        respx.post("https://api.linkedin.com/rest/posts").mock(return_value=httpx.Response(503))
+        assert self._adapter().post(make_post("Test post")).retryable is False
+
+    @respx.mock
+    @pytest.mark.parametrize("exc", [httpx.ConnectError("refused"), httpx.ConnectTimeout("slow")])
+    def test_connect_errors_are_retryable(self, exc):
+        respx.post("https://api.linkedin.com/rest/posts").mock(side_effect=exc)
+        assert self._adapter().post(make_post("Test post")).retryable is True
+
+    @respx.mock
+    def test_429_is_retryable(self):
+        respx.post("https://api.linkedin.com/rest/posts").mock(return_value=httpx.Response(429))
+        assert self._adapter().post(make_post("Test post")).retryable is True
+
+    @respx.mock
+    def test_media_disabled_url_text_only(self):
+        route = respx.post("https://api.linkedin.com/rest/posts").mock(
+            return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:1"})
+        )
+        link = LinkEnrichment(original_url="https://example.com/paper", thumbnail_bytes=b"IMG")
+        adapter = LinkedInAdapter(
+            access_token="tok", owner_urn="urn:li:person:abc123", media_config=MediaConfig(enabled=False),
+        )
+        result = adapter.post(make_post("see https://example.com/paper", links=[link]))
+        assert result.status == PostStatus.POSTED
+        assert "content" not in json.loads(route.calls[0].request.content)
+
+    def test_escaped_text_at_most_3000(self):
+        adapter = self._adapter()
+        commentary = adapter._build_payload(make_post("(" * 2900), image_urn=None)["commentary"]
+        assert len(commentary) <= 3000
+        trailing = len(commentary.rstrip("…")) - len(commentary.rstrip("…").rstrip("\\"))
+        assert trailing % 2 == 0, "lone trailing backslash"

@@ -266,15 +266,7 @@ def run(
 
             post = pipeline.enrich(post)
 
-            result = _dispatch_post(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
-
-            # Retry on transient errors (429, 5xx)
-            for attempt in range(2):
-                if not result.retryable:
-                    break
-                logger.info(f"[{plat}] Retrying ({attempt+1}/2) after transient error")
-                time.sleep(2 ** attempt)
-                result = _dispatch_post(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
+            result = _dispatch_with_retry(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
 
             _record_outcome(state_mgr, cfg, plat, post, result, dry_run)
 
@@ -324,6 +316,8 @@ def _record_outcome(
     fields: dict[str, Any] = {}
     if result.status != PostStatus.SKIPPED and _is_newer(state_mgr, platform, toot_id):
         fields["last_toot_id"] = toot_id
+    if result.auth_expired:
+        fields["auth_status"] = "auth_expired"
     # FR-37: set last_posted_at on success; last_error on failure
     state_mgr.update_platform_state(platform, PlatformState(
         last_status=result.status.value,
@@ -442,6 +436,18 @@ def _dispatch_post(
         return PostResult(platform=platform, status=PostStatus.SKIPPED)
 
     return adapter.post(post, dry_run=dry_run)
+
+
+def _dispatch_with_retry(platform: str, *args: Any, **kwargs: Any) -> PostResult:
+    """`_dispatch_post`, plus up to 2 retries (1s, 2s) while the result says `retryable`. Used by run and retry."""
+    result = _dispatch_post(platform, *args, **kwargs)
+    for attempt in range(2):
+        if not result.retryable:
+            break
+        logger.info(f"[{platform}] Retrying ({attempt+1}/2) after transient error: {result.error}")
+        time.sleep(2 ** attempt)
+        result = _dispatch_post(platform, *args, **kwargs)
+    return result
 
 
 def _check_linkedin_token_expiry(state_mgr: StateManager, env_path: Path) -> None:
@@ -627,14 +633,7 @@ def retry(
         raw_toot = mastodon.status(toot_id)
         post = collector.toot_to_unified_post(raw_toot)
         post = pipeline.enrich(post)
-        result = _dispatch_post(platform, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
-
-        for attempt in range(2):
-            if not result.retryable:
-                break
-            logger.info(f"[{platform}] Retrying ({attempt+1}/2) after transient error: {result.error}")
-            time.sleep(2 ** attempt)
-            result = _dispatch_post(platform, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
+        result = _dispatch_with_retry(platform, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
 
         _record_outcome(state_mgr, cfg, platform, post, result, dry_run)
 

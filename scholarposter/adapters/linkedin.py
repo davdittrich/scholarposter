@@ -63,15 +63,9 @@ class LinkedInAdapter(BaseAdapter):
             except Exception as e:
                 logger.warning(f"LinkedIn image upload failed: {e}")
 
-        # Article thumbnail is required by LinkedIn — fail fast if unavailable
+        # LinkedIn requires an article thumbnail: without one the post goes out text-only.
         article_thumbnail_urn: Optional[str] = None
-        if not image_urn and unified_post.links:
-            if not self._media_cfg.enabled:
-                return PostResult(
-                    platform=self.platform_name,
-                    status=PostStatus.FAILED,
-                    error="LinkedIn article post requires thumbnail but media.enabled=False",
-                )
+        if not image_urn and unified_post.links and self._media_cfg.enabled:
             _best = max(unified_post.links, key=lambda item: item.enrichment_rank)
             if self._enrichment_cfg.thumbnail_fallback.enabled and not _best.thumbnail_bytes:
                 try:
@@ -82,21 +76,16 @@ class LinkedInAdapter(BaseAdapter):
                         )
                     })
                 except Exception:
-                    logger.warning("Thumbnail fallback generation failed; proceeding to fail-fast")
-            if not _best.thumbnail_bytes:
-                return PostResult(
-                    platform=self.platform_name,
-                    status=PostStatus.FAILED,
-                    error="LinkedIn article post requires thumbnail but link has no thumbnail bytes",
-                )
-            try:
-                article_thumbnail_urn = self._upload_image(_best.thumbnail_bytes)
-            except (httpx.HTTPError, ValueError) as e:
-                return PostResult(
-                    platform=self.platform_name,
-                    status=PostStatus.FAILED,
-                    error=f"LinkedIn article thumbnail upload failed: {e}",
-                )
+                    logger.warning("Thumbnail fallback generation failed; posting text-only")
+            if _best.thumbnail_bytes:
+                try:
+                    article_thumbnail_urn = self._upload_image(_best.thumbnail_bytes)
+                except (httpx.HTTPError, ValueError) as e:
+                    return PostResult(
+                        platform=self.platform_name,
+                        status=PostStatus.FAILED,
+                        error=f"LinkedIn article thumbnail upload failed: {e}",
+                    )
 
         # Build post payload
         payload = self._build_payload(unified_post, image_urn, article_thumbnail_urn)
@@ -109,11 +98,12 @@ class LinkedInAdapter(BaseAdapter):
                     json=payload,
                 )
         except httpx.RequestError as e:
+            # Only a failed connect proves nothing was posted; a read timeout may follow a created post.
             return PostResult(
                 platform=self.platform_name,
                 status=PostStatus.FAILED,
                 error=str(e),
-                retryable=True,
+                retryable=isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)),
             )
         except Exception as e:
             return PostResult(
@@ -122,13 +112,19 @@ class LinkedInAdapter(BaseAdapter):
                 error=str(e),
             )
 
+        if resp.status_code == 401:
+            return PostResult(
+                platform=self.platform_name,
+                status=PostStatus.SKIPPED,
+                error="LinkedIn token rejected (HTTP 401). Run: scholarposter auth linkedin",
+                auth_expired=True,
+            )
         if resp.status_code not in (200, 201):
-            retryable = resp.status_code in (429, 500, 502, 503)
             return PostResult(
                 platform=self.platform_name,
                 status=PostStatus.FAILED,
                 error=f"HTTP {resp.status_code}: {resp.text[:200]}",
-                retryable=retryable,
+                retryable=resp.status_code == 429,
             )
 
         post_id = resp.headers.get("x-restli-id", "")
@@ -175,12 +171,16 @@ class LinkedInAdapter(BaseAdapter):
         article_thumbnail_urn: Optional[str] = None,
     ) -> dict[str, Any]:
         """Build the LinkedIn Community Management API post payload."""
-        text = post.text
+        # Escape first, then cut: the limit counts the escaped text. An odd run of trailing backslashes is a cut escape.
+        text = _LITTLE_TEXT_RESERVED.sub(r"\\\g<0>", post.text)
         if len(text) > _LI_MAX_CHARS:
-            text = text[:_LI_MAX_CHARS - 1] + "…"
+            text = text[:_LI_MAX_CHARS - 1]
+            if (len(text) - len(text.rstrip("\\"))) % 2:
+                text = text[:-1]
+            text += "…"
         payload: dict[str, Any] = {
             "author": self._owner,
-            "commentary": _LITTLE_TEXT_RESERVED.sub(r"\\\g<0>", text),
+            "commentary": text,
             "visibility": "PUBLIC",
             "distribution": {
                 "feedDistribution": "MAIN_FEED",
@@ -198,7 +198,7 @@ class LinkedInAdapter(BaseAdapter):
                     "id": image_urn,
                 }
             }
-        elif post.links:
+        elif post.links and article_thumbnail_urn:
             link = max(post.links, key=lambda item: item.enrichment_rank)
             url = link.resolved_url or link.original_url
             article: dict[str, Any] = {"source": url}
@@ -207,8 +207,7 @@ class LinkedInAdapter(BaseAdapter):
             article["title"] = card_title or urlparse(url).netloc
             if card_desc:
                 article["description"] = card_desc
-            if article_thumbnail_urn:
-                article["thumbnail"] = article_thumbnail_urn
+            article["thumbnail"] = article_thumbnail_urn
             payload["content"] = {"article": article}
 
         return payload
