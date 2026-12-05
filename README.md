@@ -162,9 +162,8 @@ scholarposter discover --wide                   # full-length titles
 scholarposter discover --email-digest           # send digest to discovery.digest_email
 ```
 
-Requires `[discovery] enabled = true` in config. Uses the OpenAlex polite pool;
-set `etiquette_email` in `[enrichment.crossref]` for priority access. Excludes
-papers already in `bibliography.json`.
+Uses the OpenAlex polite pool; set `etiquette_email` in `[enrichment.crossref]`
+for priority access. Excludes papers already in `bibliography.json`.
 
 Results are ranked by a composite score: citation velocity × OA weight × recency
 decay (configurable via `[discovery.ranking]`). Duplicate DOIs from different

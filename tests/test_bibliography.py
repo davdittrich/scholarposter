@@ -228,7 +228,7 @@ def test_rank_dedups_doi_case_insensitively():
 def test_discover_seeds_are_normalized_and_deduped(tmp_path):
     cfg = tmp_path / "config.toml"
     cfg.write_text('[mastodon]\ninstance = "https://x.org"\ncredentials_file = "t.secret"\n'
-                   "[discovery]\nenabled = true\n")
+                   "[discovery]\n")
     (tmp_path / "bibliography.json").write_text(json.dumps(
         [{"doi": "10.1/SEED", "title": "T"}, {"doi": "10.1/seed", "title": "T"}]))
     with patch("scholarposter.discovery.graph.cited_by", return_value=[]) as cb:

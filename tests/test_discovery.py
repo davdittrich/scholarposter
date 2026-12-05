@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Optional
 from unittest.mock import patch
 
 import httpx
@@ -24,6 +23,7 @@ from scholarposter.discovery.graph import (
     co_cited,
     resolve_doi_to_openalex_id,
 )
+from tests.conftest import make_work as _make_work, work_list_response as _work_list_response
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -33,32 +33,6 @@ _EMAIL = "test@example.com"
 _BASE = "https://api.openalex.org"
 
 _DEFAULT_CFG = DiscoveryConfig(limit=10)
-
-
-def _make_work(
-    doi: str = "10.1/x",
-    title: str = "Test Paper",
-    year: int = 2024,
-    cited_by_count: int = 5,
-    is_oa: bool = True,
-    openalex_id: str = "W123",
-    referenced_works: Optional[list[str]] = None,
-) -> dict:
-    return {
-        "id": f"https://openalex.org/{openalex_id}",
-        "doi": f"https://doi.org/{doi}",
-        "title": title,
-        "publication_date": f"{year}-06-01",
-        "cited_by_count": cited_by_count,
-        "open_access": {"is_oa": is_oa},
-        "referenced_works": referenced_works or [],
-        "authorships": [],
-        "abstract_inverted_index": None,
-    }
-
-
-def _work_list_response(works: list[dict]) -> httpx.Response:
-    return httpx.Response(200, json={"results": works, "meta": {"count": len(works)}})
 
 
 # ---------------------------------------------------------------------------
@@ -515,16 +489,9 @@ _DISC_TOML = (
     'credentials_file = "test.secret"\n'
     "\n"
     "[discovery]\n"
-    "enabled = true\n"
     "\n"
     "[enrichment.crossref]\n"
     'etiquette_email = "test@test.com"\n'
-)
-
-_NODISC_TOML = (
-    "[mastodon]\n"
-    'instance = "https://fediscience.org"\n'
-    'credentials_file = "test.secret"\n'
 )
 
 
@@ -698,8 +665,8 @@ class TestDiscoverCmd:
         # --days should emit deprecation warning
         assert "deprecated" in (result.output + (result.stderr or "")).lower()
 
-    def test_invalid_mode_exits_1(self, tmp_path):
-        """Lines 775-777: unknown --mode value → exit 1."""
+    def test_invalid_mode_exits_2(self, tmp_path):
+        """Unknown --mode value → exit 2 (usage error)."""
         p = tmp_path / "config.toml"
         p.write_text(_DISC_TOML)
         bib = _make_bib(["10.1/seed"])
@@ -707,7 +674,7 @@ class TestDiscoverCmd:
         result = cli_runner.invoke(
             app, ["discover", "--config", str(p), "--mode", "typo-mode"]
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "Unknown" in result.output or "Unknown" in (result.stderr or "")
 
     def test_invalid_since_date_exits_2(self, tmp_path):
@@ -745,6 +712,82 @@ class TestDiscoverCmd:
         data = json.loads(result.output)
         assert isinstance(data, list)
         assert any(p["doi"] == "10.1/new" for p in data)
+
+    def _setup(self, tmp_path, discovery_lines: str = ""):
+        p = tmp_path / "config.toml"
+        p.write_text(_DISC_TOML.replace("[discovery]\n", "[discovery]\n" + discovery_lines))
+        (tmp_path / "bibliography.json").write_text(json.dumps(_make_bib(["10.1/seed"])))
+        return p
+
+    def test_config_modes_all_runs_three_modes(self, tmp_path):
+        """discovery.modes = ["all"] expands to the three modes, like --mode all."""
+        p = self._setup(tmp_path, 'modes = ["all"]\n')
+        with patch("scholarposter.discovery.graph.cited_by", return_value=[]) as cb, \
+             patch("scholarposter.discovery.graph.cites", return_value=[]) as ci, \
+             patch("scholarposter.discovery.graph.co_cited", return_value=[]) as co:
+            result = cli_runner.invoke(app, ["discover", "--config", str(p)])
+        assert result.exit_code == 0
+        assert (cb.call_count, ci.call_count, co.call_count) == (1, 1, 1)
+
+    def test_config_unknown_mode_exits_2_naming_it(self, tmp_path):
+        p = self._setup(tmp_path, 'modes = ["cited-by", "typo"]\n')
+        with patch("scholarposter.discovery.graph.cited_by", return_value=[]) as cb:
+            result = cli_runner.invoke(app, ["discover", "--config", str(p)])
+        assert result.exit_code == 2
+        assert "Unknown mode 'typo'" in result.output
+        cb.assert_not_called()
+
+    @respx.mock
+    def test_config_limit_caps_results_without_flag(self, tmp_path):
+        """No --limit: discovery.limit applies; --limit overrides it."""
+        p = self._setup(tmp_path, "limit = 50\n")
+        respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
+            return_value=httpx.Response(200, json=_make_work(doi="10.1/seed", openalex_id="W1"))
+        )
+        papers = [_make_work(doi=f"10.1/p{i}", openalex_id=f"W{i + 10}", title=f"P{i}")
+                  for i in range(30)]
+        respx.get(f"{_BASE}/works").mock(return_value=_work_list_response(papers))
+        base = ["discover", "--config", str(p), "--mode", "cited-by", "--json"]
+        assert len(json.loads(cli_runner.invoke(app, base).stdout)) == 30
+        assert len(json.loads(cli_runner.invoke(app, base + ["--limit", "5"]).stdout)) == 5
+
+    @respx.mock
+    def test_json_with_email_digest_sends_digest(self, tmp_path):
+        """--json replaces only the table: the digest still goes out, stdout stays JSON."""
+        p = self._setup(tmp_path, 'digest_email = "digest@example.com"\n')
+        respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
+            return_value=httpx.Response(200, json=_make_work(doi="10.1/seed", openalex_id="W1"))
+        )
+        respx.get(f"{_BASE}/works").mock(
+            return_value=_work_list_response([_make_work(doi="10.1/new", openalex_id="W2")])
+        )
+        sent = []
+
+        class FakeSMTP:
+            def __init__(self, *a, **kw): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def ehlo(self): pass
+            def has_extn(self, name): return True
+            def starttls(self, context=None): pass
+            def send_message(self, msg): sent.append(msg)
+
+        with patch("smtplib.SMTP", FakeSMTP):
+            result = cli_runner.invoke(
+                app, ["discover", "--config", str(p), "--mode", "cited-by", "--json",
+                      "--email-digest"])
+        assert result.exit_code == 0
+        assert len(sent) == 1
+        assert [w["doi"] for w in json.loads(result.stdout)] == ["10.1/new"]
+
+    def test_json_without_results_keeps_stdout_clean(self, tmp_path):
+        p = self._setup(tmp_path)
+        with patch("scholarposter.discovery.graph.cited_by", return_value=[]):
+            result = cli_runner.invoke(
+                app, ["discover", "--config", str(p), "--mode", "cited-by", "--json"])
+        assert result.exit_code == 0
+        assert result.stdout == ""
+        assert "No new papers" in result.stderr
 
 
 # ---------------------------------------------------------------------------

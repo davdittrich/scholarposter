@@ -1,6 +1,6 @@
 # Filtering Reference
 
-scholarposter evaluates three filter rules against each toot before enrichment. Filters are configured per platform under `[[platforms.<name>.filters]]` in `config.toml`. See [configuration.md](configuration.md) for the field reference.
+scholarposter evaluates three filter rules against each toot before enrichment. Filters are configured per platform under `[platforms.<name>.filters]` in `config.toml`. See [configuration.md](configuration.md) for the field reference.
 
 ---
 
@@ -14,7 +14,7 @@ The three filter fields are checked in sequence:
 
 The first failing check ends evaluation. Subsequent filters are not consulted. A toot that passes all three filters proceeds to enrichment and posting.
 
-All hashtag comparisons are case-insensitive: `#Economics` and `#economics` are treated as the same tag.
+All hashtag comparisons are case-insensitive: `#Economics` and `#economics` are treated as the same tag. A leading `#` in a configured tag is optional: `"#NoBot"` and `"NoBot"` match the same toots.
 
 ---
 

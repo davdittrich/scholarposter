@@ -178,7 +178,6 @@ def cites(
     email: str,
     client: httpx.Client,
     bibliography_dois: Optional[set[str]] = None,
-    cache: Optional[DiscoveryCache] = None,  # reserved; not used in Phase 5
 ) -> list[CandidatePaper]:
     """Return papers cited by the given seed DOIs (references traversal).
 

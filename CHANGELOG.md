@@ -20,7 +20,7 @@
 *   Mail: TLS is verified, a login without TLS is refused, and the digest uses the configured port and login. ntfy and Signal HTTP errors are no longer treated as success.
 *   Install: `install.sh` copies the neutral packaged example, creates `config.toml` and `.env` with mode 0600, and leaves the shell rc alone.
 *   Install: `install.sh` now refuses a destination that is the source directory or lies inside it or contains it. Before, a destination on the source deleted the source when `rsync` was missing.
-*   DOIs compare case-insensitively everywhere. BibTeX keys no longer collide, and `doi` and `url` fields are written raw.
+*   DOIs compare case-insensitively everywhere. BibTeX keys no longer collide. The `doi` field is not escaped, except that unbalanced braces in a DOI become `%7B` and `%7D`; the `url` field is `https://doi.org/` plus the DOI.
 *   Bluesky: mentions and tags follow the atproto reference. A failure on a later chunk rolls back the earlier chunks. Text over 3000 bytes is refused.
 *   LinkedIn: a 401 now marks the token as expired and skips the post. Only 429 and connect errors retry, so a 5xx or a timeout no longer double-posts. A link post without a thumbnail goes out as text.
 *   Engagement: a synced post is re-synced for 7 days, a bad audit line is kept as it is, and calls to Bluesky pause 0.2 s.
@@ -39,6 +39,11 @@
 *   `config-update` no longer appends a key again when its block sits behind another section's block.
 *   `auth mastodon` keeps the comments and blank lines of `config.toml` and changes only the `[mastodon]` keys.
 *   `auth linkedin` with a busy run lock now says that the token is saved and the state still says `auth_expired`, and names the command to run again. A busy lock no longer leaks a file descriptor.
+*   `discover`: `discovery.modes = ["all"]` now runs the three modes, like `--mode all`. An unknown name in `--mode` or `discovery.modes` exits 2 and names the value (a `--mode` typo exited 1 before). The config still loads with an unknown mode, so `run` is not affected.
+*   `discover`: without `--limit` the command uses `discovery.limit` (it capped at 10 before).
+*   `discover --json` with `--email-digest` or `digest_auto` now sends the digest. Under `--json` the status lines go to stderr, so stdout stays JSON.
+*   `skip_hashtags` and `require_hashtags` accept a leading `#`, like `hashtag_rules`.
+*   `docs/commands.md` states the real `--dry-run` rule for `run` and `retry`, the `discover` options, and the `doi` and `url` rewrite of the BibTeX output.
 
 ### Changed
 
@@ -48,3 +53,5 @@
 *   A summary over `max_chars` ends at a word boundary with `…`.
 *   A backend that is down (connection error, missing CLI, or a timeout on a single call) is skipped for the rest of a run.
 *   Web pages keep their headings: the page text is Markdown.
+*   `discovery.enabled` is removed. Nothing read it, and `discover` ran without it. Old configs that set it still load. The shipped example and the docs no longer list it.
+*   `cites()` in `scholarposter/discovery/graph.py` no longer takes the unused `cache` argument.

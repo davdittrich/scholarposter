@@ -237,14 +237,13 @@ Records every cross-post attempt as a JSON line in a `.jsonl` file. Required by 
 
 ## `[discovery]`
 
-Citation graph traversal via OpenAlex. Disabled by default; requires `enabled = true`
-before the `discover` command runs traversal.
+Citation graph traversal via OpenAlex, run by the `discover` command. An old `enabled`
+key in this section is ignored.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `enabled` | `false` | Enable citation graph discovery |
-| `modes` | `["cited-by", "cites"]` | Traversal modes to run by default; valid values: `"cited-by"`, `"cites"`, `"co-cited"`, `"all"`. `"all"` runs all three modes. |
-| `limit` | `20` | Maximum number of candidates to return; range 1-100 (the OpenAlex page size). A value above 100 loads as 100 and logs a warning. A value below 1 fails to load |
+| `modes` | `["cited-by", "cites"]` | Traversal modes to run by default; valid values: `"cited-by"`, `"cites"`, `"co-cited"`, `"all"`. `"all"` runs all three modes. The config loads with any value; `discover` exits 2 on an unknown name. |
+| `limit` | `20` | Maximum number of candidates `discover` returns when `--limit` is not given; range 1-100 (the OpenAlex page size). A value above 100 loads as 100 and logs a warning. A value below 1 fails to load |
 | `digest_email` | (none) | Email address for discovery digests; required when `--email-digest` is passed to `discover` |
 | `digest_auto` | `false` | Send a digest email automatically on every `discover` run when results are non-empty. Requires `digest_email` to be set; logs a warning and skips if absent. |
 | `cache_ttl_hours` | `24` | Time-to-live for cached discovery results, in hours |

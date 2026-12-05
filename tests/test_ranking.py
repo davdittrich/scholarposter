@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import date
+from functools import partial
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,6 +17,7 @@ from typer.testing import CliRunner
 
 from scholarposter.config import DiscoveryConfig, DiscoveryRankingConfig
 from scholarposter.discovery import CandidatePaper
+from tests.conftest import make_work, work_list_response
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +201,7 @@ class TestFormatTable:
 
 class TestSendDigest:
     def _disc_cfg(self, email: str = "user@example.com") -> DiscoveryConfig:
-        return DiscoveryConfig(enabled=True, digest_email=email)
+        return DiscoveryConfig(digest_email=email)
 
     def _fake_smtp_class(self, captured: list):
         class FakeSMTP:
@@ -340,7 +342,6 @@ _DISC_TOML = (
     'credentials_file = "test.secret"\n'
     "\n"
     "[discovery]\n"
-    "enabled = true\n"
     'digest_email = "digest@example.com"\n'
     "\n"
     "[enrichment.crossref]\n"
@@ -350,21 +351,7 @@ _DISC_TOML = (
 cli_runner = CliRunner()
 
 
-def _make_work(doi: str, title: str = "Test", openalex_id: str = "W1",
-               year: int = 2024, cited_by_count: int = 5) -> dict:
-    return {
-        "id": f"https://openalex.org/{openalex_id}",
-        "doi": f"https://doi.org/{doi}",
-        "title": title,
-        "publication_date": f"{year}-01-01",
-        "cited_by_count": cited_by_count,
-        "open_access": {"is_oa": False},
-        "referenced_works": [],
-    }
-
-
-def _work_list(works: list[dict]) -> httpx.Response:
-    return httpx.Response(200, json={"results": works, "meta": {"count": len(works)}})
+_make_work = partial(make_work, title="Test", openalex_id="W1", is_oa=False)
 
 
 class TestDiscoverCLIWU6:
@@ -384,7 +371,7 @@ class TestDiscoverCLIWU6:
         respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
             return_value=httpx.Response(200, json=seed_work)
         )
-        respx.get(f"{_BASE}/works").mock(return_value=_work_list(papers))
+        respx.get(f"{_BASE}/works").mock(return_value=work_list_response(papers))
 
         result = cli_runner.invoke(app, ["discover", "--config", str(p), "--limit", "5",
                                           "--mode", "cited-by"])
@@ -408,7 +395,7 @@ class TestDiscoverCLIWU6:
         respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
             return_value=httpx.Response(200, json=seed_work)
         )
-        respx.get(f"{_BASE}/works").mock(return_value=_work_list([new_paper]))
+        respx.get(f"{_BASE}/works").mock(return_value=work_list_response([new_paper]))
 
         captured = []
 
@@ -437,7 +424,6 @@ class TestDiscoverCLIWU6:
             'credentials_file = "test.secret"\n'
             "\n"
             "[discovery]\n"
-            "enabled = true\n"
         )
         p = tmp_path / "config.toml"
         p.write_text(toml_no_email)
@@ -462,7 +448,6 @@ class TestDiscoverCLIWU6:
             'credentials_file = "test.secret"\n'
             "\n"
             "[discovery]\n"
-            "enabled = true\n"
             'digest_email = "user@example.com"\n'
             "digest_auto = true\n"
         )
@@ -477,7 +462,7 @@ class TestDiscoverCLIWU6:
         respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
             return_value=httpx.Response(200, json=seed_work)
         )
-        respx.get(f"{_BASE}/works").mock(return_value=_work_list([new_paper]))
+        respx.get(f"{_BASE}/works").mock(return_value=work_list_response([new_paper]))
 
         captured = []
 
@@ -506,7 +491,6 @@ class TestDiscoverCLIWU6:
             'credentials_file = "test.secret"\n'
             "\n"
             "[discovery]\n"
-            "enabled = true\n"
             'digest_email = "user@example.com"\n'
             "digest_auto = false\n"
         )
@@ -521,7 +505,7 @@ class TestDiscoverCLIWU6:
         respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
             return_value=httpx.Response(200, json=seed_work)
         )
-        respx.get(f"{_BASE}/works").mock(return_value=_work_list([new_paper]))
+        respx.get(f"{_BASE}/works").mock(return_value=work_list_response([new_paper]))
 
         captured = []
 
@@ -550,7 +534,6 @@ class TestDiscoverCLIWU6:
             'credentials_file = "test.secret"\n'
             "\n"
             "[discovery]\n"
-            "enabled = true\n"
             'digest_email = "user@example.com"\n'
             "digest_auto = true\n"
         )
@@ -565,7 +548,7 @@ class TestDiscoverCLIWU6:
         respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
             return_value=httpx.Response(200, json=seed_work)
         )
-        respx.get(f"{_BASE}/works").mock(return_value=_work_list([new_paper]))
+        respx.get(f"{_BASE}/works").mock(return_value=work_list_response([new_paper]))
 
         captured = []
 
@@ -595,7 +578,6 @@ class TestDiscoverCLIWU6:
             'credentials_file = "test.secret"\n'
             "\n"
             "[discovery]\n"
-            "enabled = true\n"
             "digest_auto = true\n"
             # no digest_email
         )
@@ -610,7 +592,7 @@ class TestDiscoverCLIWU6:
         respx.get(f"{_BASE}/works/https://doi.org/10.1/seed").mock(
             return_value=httpx.Response(200, json=seed_work)
         )
-        respx.get(f"{_BASE}/works").mock(return_value=_work_list([new_paper]))
+        respx.get(f"{_BASE}/works").mock(return_value=work_list_response([new_paper]))
 
         warnings: list[str] = []
         with patch("scholarposter.cli.logger") as mock_log:

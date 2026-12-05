@@ -10,7 +10,7 @@ from tests.test_ranking import _paper
 
 _TOML = (
     '[mastodon]\ninstance = "https://fediscience.org"\ncredentials_file = "test.secret"\n\n'
-    '[discovery]\nenabled = true\ndigest_email = "digest@example.com"\n\n'
+    '[discovery]\ndigest_email = "digest@example.com"\n\n'
     '[[notifications.backends]]\ntype = "email"\nsmtp_host = "partial.example"\n\n'
     '[[notifications.backends]]\ntype = "email"\nsmtp_host = "good.example"\nsmtp_port = 2525\n'
     'from_addr = "a@good.example"\nto_addr = "b@good.example"\n'

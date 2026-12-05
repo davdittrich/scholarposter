@@ -380,7 +380,7 @@ def test_digest_uses_verified_tls():
         mock_ssl_cls.return_value.__enter__ = MagicMock(return_value=MagicMock())
         mock_ssl_cls.return_value.__exit__ = MagicMock(return_value=False)
         send_digest(
-            [], DiscoveryConfig(enabled=True, digest_email="u@example.com"),
+            [], DiscoveryConfig(digest_email="u@example.com"),
             date(2026, 4, 7), smtp_host="smtp.test", smtp_port=465,
         )
     mock_smtp_cls.assert_not_called()

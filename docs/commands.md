@@ -28,7 +28,8 @@ Behavior:
 - Posts with media, link cards, and threaded text
 - On success: saves metadata to `bibliography.json` for DOI-enriched posts
 - On failure: sends notification, records error in state. A failure that matches the stored `last_error` for the same toot and platform sends no new notice, so a cron job does not repeat it every run. A changed error or a new toot sends again.
-- The last-processed ID moves only forward and only after a real outcome: a post (success or permanent failure), or a page where every toot is filtered. A skipped result (missing credentials, Bluesky login failure, expired LinkedIn token) and a retryable failure that still fails after the retries (HTTP 429, connection error) record the error but leave the ID, so the next run tries the same toot again. `--dry-run` never writes state.
+- The last-processed ID moves only forward and only after a real outcome: a post (success or permanent failure), or a page where every toot is filtered. A skipped result (missing credentials, Bluesky login failure, expired LinkedIn token) and a retryable failure that still fails after the retries (HTTP 429, connection error) record the error but leave the ID, so the next run tries the same toot again.
+- `--dry-run` writes no durable state: it does not move the last-processed ID, never prunes `audit.jsonl`, builds no notifiers and sends no alert. What remains is the audit line marked `dry_run` (when audit is on), the enrichment cache and the lock file.
 - Retries transient errors up to 2 times with backoff (1 s, 2 s); `run` and `retry` share one loop. Both platforms retry only HTTP 429 and connection failures, never a 5xx or a read timeout, because the post may already exist. Bluesky retries only before the first chunk exists.
 - A LinkedIn HTTP 401 (on the post or on an image or thumbnail upload) is a skipped result that sets `auth_status` to `auth_expired` in state (shown by `status`); later runs skip LinkedIn until you re-run `scholarposter auth linkedin`.
 - If a multi-chunk Bluesky thread fails mid-way, scholarposter deletes already-posted chunks before returning the failure. The failure is permanent: the last-processed ID moves on and the next run does not repeat the toot. Re-post it with `scholarposter retry --platform bluesky --toot-id <id>`.
@@ -49,7 +50,7 @@ scholarposter retry --platform bluesky --toot-id 123456789 [--dry-run]
 | `--toot-id` | yes | Mastodon toot ID to retry |
 | `--dry-run` | no | Simulate without posting |
 
-Fetches the toot by ID (bypasses timeline pagination), re-enriches, and posts. Retry never lowers the last-processed ID: retrying an older toot leaves it unchanged, and a toot newer than the stored ID moves it forward. Retry writes the audit record and the bibliography entry like `run`; `--dry-run` writes no state.
+Fetches the toot by ID (bypasses timeline pagination), re-enriches, and posts. Retry never lowers the last-processed ID: retrying an older toot leaves it unchanged, and a toot newer than the stored ID moves it forward. Retry writes the audit record and the bibliography entry like `run`. `retry --dry-run` follows the same rule as `run --dry-run`: no durable state, no audit pruning, no notifiers, no alerts. It still appends the audit line marked `dry_run` and uses the enrichment cache and the lock file.
 
 ### `sync-engagement`
 
@@ -199,7 +200,10 @@ scholarposter bibliography [--format bibtex|json|markdown] [--output FILE]
 | `--output` / `-o` | stdout | Write to file instead of stdout |
 
 BibTeX output escapes all LaTeX special characters (`& % $ # _ { } ~ ^ \`) in
-`author` and `title`. The `doi` and `url` fields are written as is. Keys look like
+`author` and `title`. The `doi` field holds the DOI without escaping, so `%`, `&`, `_`
+and `#` stay as they are. Only a DOI with unbalanced braces has `{` and `}` written as
+`%7B` and `%7D`, because they would break the braced field. The `url` field is
+`https://doi.org/` plus that DOI. Keys look like
 `doi_10_1234_foo`; when two entries give the same key, each gets a letter suffix
 (`a`, `b`, `c`, ...).
 Publication year is extracted from Crossref metadata when available.
@@ -261,10 +265,10 @@ scholarposter discover [--mode MODE] [--since DATE] [--limit N] [--json] [--wide
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--config` | `config.toml` | Path to config file |
-| `--mode` | (config modes) | Traversal mode: `cited-by`, `cites`, `co-cited`, or `all`. |
+| `--mode` | (config modes) | Traversal mode: `cited-by`, `cites`, `co-cited`, or `all`. An unknown name exits 2. |
 | `--since` | (none) | Restrict results to papers published from this date (YYYY-MM-DD) |
-| `--limit` | `10` | Maximum number of suggestions |
-| `--json` | off | Machine-readable JSON output |
+| `--limit` | `discovery.limit` (20) | Maximum number of suggestions, 1-100 |
+| `--json` | off | Machine-readable JSON output on stdout. The digest steps still run; their status lines go to stderr. |
 | `--wide` | off | Print full-length titles without truncation |
 | `--email-digest` | off | Send a digest to `discovery.digest_email` after displaying results |
 | `--days N` | (none) | **Deprecated.** Use `--since` instead. |
@@ -275,7 +279,7 @@ Traversal modes:
 - `co-cited`: papers frequently cited alongside your seeds by the same citing papers.
 - `all`: runs all three modes and merges results.
 
-Requires `[discovery] enabled = true` in `config.toml`. Excludes papers already in `bibliography.json`. Uses the OpenAlex polite pool; set `etiquette_email` in `[enrichment.crossref]` for priority access.
+Excludes papers already in `bibliography.json`. Uses the OpenAlex polite pool; set `etiquette_email` in `[enrichment.crossref]` for priority access.
 
 **Operational dependency:** Requires internet access to `api.openalex.org`. Returns zero results when the API is unavailable.
 

@@ -327,7 +327,6 @@ instance = "https://fediscience.org"
 credentials_file = "pytooter_usercred.secret"
 
 [discovery]
-enabled = true
 modes = ["cited-by"]
 limit = 50
 digest_email = "user@example.com"
@@ -353,7 +352,6 @@ enabled = false
 unknown_field = 42
 
 [discovery]
-enabled = false
 future_feature = "ignored"
 """
 
@@ -444,7 +442,6 @@ file = "/var/log/audit.jsonl"
 class TestDiscoveryConfig:
     def test_defaults(self):
         cfg = DiscoveryConfig()
-        assert cfg.enabled is False
         assert cfg.modes == ["cited-by", "cites"]
         assert cfg.limit == 20
         assert cfg.digest_email is None
@@ -457,7 +454,6 @@ class TestDiscoveryConfig:
         p = tmp_path / "config.toml"
         p.write_text(DISCOVERY_TOML)
         cfg = load_config(p)
-        assert cfg.discovery.enabled is True
         assert cfg.discovery.modes == ["cited-by"]
         assert cfg.discovery.limit == 50
         assert cfg.discovery.digest_email == "user@example.com"
@@ -488,13 +484,34 @@ class TestDiscoveryConfig:
 
     def test_toml_without_discovery_section_uses_defaults(self, minimal_config_file):
         cfg = load_config(minimal_config_file)
-        assert cfg.discovery.enabled is False
+        assert cfg.discovery.limit == 20
+        assert cfg.discovery.modes == ["cited-by", "cites"]
 
     def test_extra_keys_silently_ignored(self, tmp_path):
         p = tmp_path / "config.toml"
         p.write_text(EXTRA_KEYS_TOML)
         cfg = load_config(p)
-        assert cfg.discovery.enabled is False  # default
+        assert cfg.discovery.limit == 20  # default
+
+    def test_enabled_field_removed_old_config_still_loads(self, tmp_path):
+        """tg6: nothing read discovery.enabled; an old config that sets it still loads."""
+        p = tmp_path / "config.toml"
+        p.write_text(
+            '[mastodon]\ninstance = "https://x.social"\ncredentials_file = "c.secret"\n'
+            "[discovery]\nenabled = true\nlimit = 5\n"
+        )
+        cfg = load_config(p)
+        assert cfg.discovery.limit == 5
+        assert not hasattr(cfg.discovery, "enabled")
+
+    def test_unknown_discovery_mode_still_loads(self, tmp_path):
+        """pbg: only `discover` rejects a mode typo, so cron `run` keeps working."""
+        p = tmp_path / "config.toml"
+        p.write_text(
+            '[mastodon]\ninstance = "https://x.social"\ncredentials_file = "c.secret"\n'
+            '[discovery]\nmodes = ["typo"]\n'
+        )
+        assert load_config(p).discovery.modes == ["typo"]
 
 
 class TestDiscoveryRankingConfig:
@@ -573,7 +590,6 @@ enabled = true
 file = "audit.jsonl"
 
 [discovery]
-enabled = true
 limit = 10
 
 [discovery.ranking]
@@ -584,7 +600,6 @@ oa_weight = 1.5
         cfg = load_config(p)
         assert cfg.enrichment.progressive.enabled is True
         assert cfg.audit.enabled is True
-        assert cfg.discovery.enabled is True
         assert cfg.discovery.limit == 10
         assert cfg.discovery.ranking.oa_weight == 1.5
 

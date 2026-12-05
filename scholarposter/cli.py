@@ -1004,7 +1004,6 @@ def enrich(
             typer.echo("No structured metadata found.")
 
 
-_DISCOVER_MODES = {"cited-by", "cites", "co-cited", "all"}
 _TITLE_WIDTH = 40  # truncate at 40 chars for 120-col table
 
 
@@ -1017,7 +1016,8 @@ def discover(
         help="Only show papers from YYYY-MM-DD onwards"),
     days: Optional[int] = typer.Option(None, "--days",
         help="[Deprecated] Look back N days — use --since instead"),
-    limit: int = typer.Option(10, "--limit", min=1, max=100, help="Max suggestions"),
+    limit: Optional[int] = typer.Option(None, "--limit", min=1, max=100,
+        help="Max suggestions (default: discovery.limit)"),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
     wide: bool = typer.Option(False, "--wide", help="Don't truncate titles"),
     email_digest: bool = typer.Option(False, "--email-digest",
@@ -1026,12 +1026,28 @@ def discover(
     """Discover related papers via OpenAlex citation graph (US-014)."""
     import json as json_mod
 
+    import httpx as _httpx
+    from scholarposter.config import DiscoveryConfig as _DiscoveryConfig
+    from scholarposter.discovery.cache import DiscoveryCache as _DiscoveryCache
     from scholarposter.discovery.graph import cited_by as _cited_by, cites as _cites, co_cited as _co_cited
     from scholarposter.doi_norm import normalize_doi
 
     state_mgr, cfg = _load_config_and_state(config)
     email = cfg.enrichment.crossref.etiquette_email if cfg else ""
-    disc_cfg = cfg.discovery if cfg else None
+    effective_cfg = cfg.discovery if cfg else _DiscoveryConfig()
+    if limit is None:
+        limit = effective_cfg.limit
+
+    # Cache path resolves relative to the config file's parent directory
+    disc_cache: Optional[_DiscoveryCache] = None
+    if effective_cfg.cache_ttl_hours > 0:
+        disc_cache = _DiscoveryCache(config.parent.resolve() / "discovery_cache.json")
+    # The keys are the one list of valid mode names.
+    fetchers = {
+        "cited-by": partial(_cited_by, cache=disc_cache),
+        "cites": _cites,
+        "co-cited": partial(_co_cited, cache=disc_cache),
+    }
 
     # --days deprecation
     if days is not None:
@@ -1040,18 +1056,19 @@ def discover(
             from datetime import timedelta
             since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
 
-    # Resolve modes
-    resolved_modes: list[str]
-    if mode is None:
-        resolved_modes = (disc_cfg.modes if disc_cfg else ["cited-by", "cites"])
-    elif mode not in _DISCOVER_MODES:
-        typer.echo(f"Unknown --mode '{mode}'. Choose from: {', '.join(sorted(_DISCOVER_MODES))}",
-                   err=True)
-        raise typer.Exit(code=1)
-    elif mode == "all":
-        resolved_modes = ["cited-by", "cites", "co-cited"]
-    else:
-        resolved_modes = [mode]
+    # Resolve modes: "all" expands to every mode; only discover rejects a typo (cron `run` must still load)
+    requested, source = (effective_cfg.modes, "discovery.modes") if mode is None else ([mode], "--mode")
+    names: list[str] = []
+    for name in requested:
+        if name == "all":
+            names.extend(fetchers)
+        elif name in fetchers:
+            names.append(name)
+        else:
+            typer.echo(f"Unknown mode '{name}' in {source}. Choose from: all, {', '.join(fetchers)}.",
+                       err=True)
+            raise typer.Exit(code=2)
+    resolved_modes = list(dict.fromkeys(names))
 
     bib = _load_bibliography_or_exit(state_mgr)
     if not bib:
@@ -1071,33 +1088,13 @@ def discover(
             typer.echo(f"Invalid --since date: {since}", err=True)
             raise typer.Exit(code=2)
 
-    import httpx as _httpx
-    from scholarposter.config import DiscoveryConfig as _DiscoveryConfig
-    from scholarposter.discovery.cache import DiscoveryCache as _DiscoveryCache
-    effective_cfg = disc_cfg if disc_cfg is not None else _DiscoveryConfig(limit=limit)
     client = _httpx.Client(timeout=10.0)
-
-    # Wire cache — resolved relative to the config file's parent directory
-    disc_cache: Optional[_DiscoveryCache] = None
-    if effective_cfg.cache_ttl_hours > 0:
-        cache_path = config.parent.resolve() / "discovery_cache.json"
-        disc_cache = _DiscoveryCache(cache_path)
 
     results = []
     try:
         for m in resolved_modes:
-            if m == "cited-by":
-                results.extend(_cited_by(seed_dois, effective_cfg, email, client,
-                                         bibliography_dois=bib_doi_set,
-                                         cache=disc_cache))
-            elif m == "cites":
-                results.extend(_cites(seed_dois, effective_cfg, email, client,
-                                      bibliography_dois=bib_doi_set,
-                                      cache=disc_cache))
-            elif m == "co-cited":
-                results.extend(_co_cited(seed_dois, effective_cfg, email, client,
-                                         bibliography_dois=bib_doi_set,
-                                         cache=disc_cache))
+            results.extend(fetchers[m](seed_dois, effective_cfg, email, client,
+                                       bibliography_dois=bib_doi_set))
     finally:
         client.close()
 
@@ -1109,18 +1106,18 @@ def discover(
     unique = rank(results, effective_cfg.ranking, limit)
 
     if not unique:
-        typer.echo("No new papers found matching your interests.")
+        typer.echo("No new papers found matching your interests.", err=json_output)
         return
 
+    # --json replaces only the table; the digest steps below still run, and they print to stderr.
     if json_output:
         import dataclasses
         typer.echo(json_mod.dumps([dataclasses.asdict(p) for p in unique], indent=2))
-        return
-
-    # Tabular output (120-col, 40-char title truncation unless --wide)
-    typer.echo(f"Paper Discovery — {len(unique)} suggestions\n")
-    typer.echo(format_table(unique, wide=wide))
-    typer.echo()
+    else:
+        # Tabular output (120-col, 40-char title truncation unless --wide)
+        typer.echo(f"Paper Discovery — {len(unique)} suggestions\n")
+        typer.echo(format_table(unique, wide=wide))
+        typer.echo()
 
     # Same backend rule as the notifier build; the localhost defaults apply only when no backend is usable.
     smtp_host, smtp_port, from_addr = "localhost", 25, "scholarposter@localhost"
@@ -1142,7 +1139,7 @@ def discover(
                 unique, effective_cfg, date.today(),
                 smtp_host=smtp_host, smtp_port=smtp_port, from_addr=from_addr,
             )
-            typer.echo(f"Digest sent to {disc_email}.")
+            typer.echo(f"Digest sent to {disc_email}.", err=json_output)
         except Exception as e:
             typer.echo(f"Error sending digest: {e}", err=True)
             raise typer.Exit(code=1)

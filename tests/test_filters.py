@@ -389,6 +389,14 @@ class TestHashtagRulePrefixFixes:
         assert "##" not in result
 
 
+class TestHashPrefixedFilterTags:
+    def test_hash_prefixed_skip_and_require_hashtags(self):
+        post = make_post(hashtags=["NoBridge"])
+        assert evaluate_filters(post, FilterConfig(skip_hashtags=["#nobridge"])).passed is False
+        assert evaluate_filters(post, FilterConfig(require_hashtags=["#NOBRIDGE"])).passed is True
+        assert evaluate_filters(post, FilterConfig(require_hashtags=["#other"])).passed is False
+
+
 class TestReblogFilter:
     def test_reblog_filtered_when_configured(self):
         post = make_post(is_reblog=True)

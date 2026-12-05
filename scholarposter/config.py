@@ -223,7 +223,6 @@ class DiscoveryConfig(BaseModel):
     """Citation graph discovery configuration (US-014)."""
     model_config = ConfigDict(extra="ignore")
 
-    enabled: bool = False
     modes: list[str] = ["cited-by", "cites"]
     limit: int = Field(20, ge=1, le=100)  # OpenAlex per_page max is 100
     digest_email: Optional[str] = None

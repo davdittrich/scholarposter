@@ -15,13 +15,18 @@ class FilterResult:
     reason: str = ""
 
 
+def _tag_set(tags: list[str]) -> set[str]:
+    """Hashtags compared without a leading '#' and without case."""
+    return {t.lstrip("#").lower() for t in tags}
+
+
 def evaluate_filters(post: UnifiedPost, cfg: FilterConfig) -> FilterResult:
     """Evaluate filter rules against a post. Returns FilterResult."""
-    post_tags_lower = {t.lower() for t in post.hashtags}
+    post_tags_lower = _tag_set(post.hashtags)
 
     # skip_hashtags check (case-insensitive)
     if cfg.skip_hashtags:
-        skip_lower = {t.lower() for t in cfg.skip_hashtags}
+        skip_lower = _tag_set(cfg.skip_hashtags)
         logger.debug(f"Evaluating skip_hashtags: post_tags={post_tags_lower} vs skip={skip_lower}")
         matched = post_tags_lower & skip_lower
         if matched:
@@ -56,7 +61,7 @@ def evaluate_filters(post: UnifiedPost, cfg: FilterConfig) -> FilterResult:
 
     # require_hashtags check (at least one must match; empty = post all)
     if cfg.require_hashtags:
-        required_lower = {t.lower() for t in cfg.require_hashtags}
+        required_lower = _tag_set(cfg.require_hashtags)
         logger.debug(f"Evaluating require_hashtags: post_tags={post_tags_lower} vs required={required_lower}")
         if not (post_tags_lower & required_lower):
             return FilterResult(
@@ -78,11 +83,10 @@ def apply_hashtag_rules(text: str, hashtags: list[str], rules: list[HashtagRule]
     """
     if not rules:
         return text
-    post_tags_lower = {t.lower() for t in hashtags}
+    post_tags_lower = _tag_set(hashtags)
     to_prepend: list[str] = []
     for rule in rules:
-        trigger_lower = {t.lstrip('#').lower() for t in rule.if_any_hashtag}
-        if post_tags_lower & trigger_lower:
+        if post_tags_lower & _tag_set(rule.if_any_hashtag):
             to_prepend.append(f"#{rule.add_hashtag.lstrip('#')}")
     if not to_prepend:
         return text

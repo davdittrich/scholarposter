@@ -144,7 +144,6 @@ retention_days = 365
 # --- Discovery ---
 
 [discovery]
-enabled = false
 modes = ["cited-by", "cites"]
 limit = 20  # 1-100; a larger value is used as 100 (with a warning)
 digest_email = ""
