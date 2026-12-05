@@ -132,6 +132,29 @@ class TestDownloadMedia:
         assert len(consumed) * 1000 <= 5000 + 2 * 1000
 
 
+class TestFetchRedirects:
+    def test_redirect_chain_over_five_hops_returns_none(self) -> None:
+        """Six hops exceed max_redirects=5; the old client followed up to 20."""
+        def handler(request):
+            n = int(request.url.path.strip("/") or 0)
+            if n < 6:
+                return httpx.Response(302, headers={"location": f"https://example.com/{n + 1}"})
+            return httpx.Response(200, content=b"end")
+
+        with _serve(handler):
+            assert download_media("https://example.com/0") is None
+
+    def test_redirect_chain_within_limit_returns_body(self) -> None:
+        def handler(request):
+            n = int(request.url.path.strip("/") or 0)
+            if n < 5:
+                return httpx.Response(302, headers={"location": f"https://example.com/{n + 1}"})
+            return httpx.Response(200, content=b"end")
+
+        with _serve(handler):
+            assert download_media("https://example.com/0") == b"end"
+
+
 def _cmyk_jpeg() -> bytes:
     buf = io.BytesIO()
     Image.new("CMYK", (64, 64), (0, 0, 0, 0)).save(buf, format="JPEG")
@@ -140,12 +163,32 @@ def _cmyk_jpeg() -> bytes:
 
 class TestImageBomb:
     def test_image_bomb_refused(self) -> None:
-        """Pillow's pixel cap makes open() raise before any decode."""
+        """64M pixels sits under Pillow's own warn level; our cap must refuse it before decode."""
         buf = io.BytesIO()
-        Image.new("RGB", (50, 50)).save(buf, format="PNG")
-        with patch.object(Image, "MAX_IMAGE_PIXELS", 100):
+        Image.new("1", (8000, 8000)).save(buf, format="PNG")
+        real_open = Image.open
+        spy = {}
+
+        def spy_open(*a, **kw):
+            real = real_open(*a, **kw)
+            spy["img"] = MagicMock(wraps=real, width=real.width, height=real.height)
+            return spy["img"]
+
+        with patch("scholarposter.enrichment.media.Image.open", side_effect=spy_open):
             with pytest.raises(Image.DecompressionBombError):
                 resize_image(buf.getvalue(), max_size_kb=100, max_dims=(10, 10))
+        names = [c[0] for c in spy["img"].method_calls]
+        assert "load" not in names and "convert" not in names and "thumbnail" not in names
+
+    def test_pixel_cap_boundary(self) -> None:
+        """Exactly the cap resizes; one pixel more raises. No global Pillow setting."""
+        from scholarposter.enrichment import media
+
+        with patch.object(media, "_MAX_IMAGE_PIXELS", 100 * 100):
+            assert resize_image(make_png_bytes(100, 100), 100, (10, 10))
+            with pytest.raises(Image.DecompressionBombError):
+                resize_image(make_png_bytes(101, 100), 100, (10, 10))
+        assert media._MAX_IMAGE_PIXELS == 50_000_000
 
     def test_draft_and_thumbnail_run_before_convert(self) -> None:
         """convert() must see the reduced image, never the full-size one."""
@@ -153,7 +196,8 @@ class TestImageBomb:
         spy = {}
 
         def spy_open(*a, **kw):
-            spy["img"] = MagicMock(wraps=real_open(*a, **kw))
+            real = real_open(*a, **kw)
+            spy["img"] = MagicMock(wraps=real, width=real.width, height=real.height)
             return spy["img"]
 
         with patch("scholarposter.enrichment.media.Image.open", side_effect=spy_open):

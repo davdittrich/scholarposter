@@ -18,6 +18,21 @@ def _escape_bibtex(s: str) -> str:
     return s.translate(_BIBTEX_SPECIAL)
 
 
+def _brace_safe(s: str) -> str:
+    """Leave a raw doi/url value alone unless its braces are unbalanced, which breaks a braced field.
+
+    bibtex accepts % & _ # ~ raw there; escaping them would write a backslash into the DOI.
+    """
+    depth = 0
+    for ch in s:
+        depth += (ch == "{") - (ch == "}")
+        if depth < 0:
+            break
+    if depth == 0:
+        return s
+    return s.replace("{", "%7B").replace("}", "%7D")
+
+
 def _bibtex_key(doi: str) -> str:
     """Generate a valid BibTeX key from DOI. Always starts with 'doi_'."""
     return "doi_" + re.sub(r"[^a-zA-Z0-9]", "_", doi)
@@ -49,8 +64,9 @@ def to_bibtex(entries: list[BibliographyEntry]) -> str:
             lines.append(f"  author = {{{authors}}},")
         lines.append(f"  title = {{{_escape_bibtex(entry.title)}}},")
         lines.append(f"  year = {{{year}}},")
-        lines.append(f"  doi = {{{entry.doi}}},")
-        lines.append(f"  url = {{https://doi.org/{entry.doi}}},")
+        doi = _brace_safe(entry.doi)
+        lines.append(f"  doi = {{{doi}}},")
+        lines.append(f"  url = {{https://doi.org/{doi}}},")
         lines.append("}")
         lines.append("")
     return "\n".join(lines)

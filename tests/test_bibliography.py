@@ -251,6 +251,37 @@ def test_url_not_latex_escaped():
     assert "doi = {10.1/a_b}" in out
 
 
+def test_doi_special_chars_raw_in_doi_and_url():
+    """BibTeX takes % and _ raw in a braced field; pin the raw output (no backslash)."""
+    out = to_bibtex([_make_entry(doi="10.1000/a%20b_c&d#e~f")])
+    assert "doi = {10.1000/a%20b_c&d#e~f}," in out
+    assert "url = {https://doi.org/10.1000/a%20b_c&d#e~f}," in out
+    assert "\\" not in out.split("doi = ", 1)[1]
+
+
+def _balanced(s: str) -> bool:
+    depth = 0
+    for ch in s:
+        depth += (ch == "{") - (ch == "}")
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+@pytest.mark.parametrize("doi", ["10.1000/a{b", "10.1000/a}b", "10.1000/}a{", "10.1000/a{{b}"])
+def test_doi_unbalanced_braces_keep_fields_balanced(doi):
+    out = to_bibtex([_make_entry(doi=doi)])
+    for line in out.splitlines():
+        if line.startswith(("  doi", "  url")):
+            assert _balanced(line), line
+    assert "10.1000/a%7Bb" in to_bibtex([_make_entry(doi="10.1000/a{b")])
+
+
+def test_doi_balanced_braces_stay_raw():
+    out = to_bibtex([_make_entry(doi="10.1000/a{b}c")])
+    assert "doi = {10.1000/a{b}c}," in out
+
+
 def test_output_order_deterministic(tmp_path):
     script = textwrap.dedent("""
         import sys
