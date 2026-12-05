@@ -27,7 +27,7 @@ dependencies = [
     "PyMuPDF>=2.2",
     "pymupdf4llm>=2.2",
     "grapheme>=0.6",
-    "tomli_w>=1.2.0",
+    "tomlkit>=0.13",
 ]
 
 [project.optional-dependencies]

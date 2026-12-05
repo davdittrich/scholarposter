@@ -12,6 +12,7 @@
 *   **`discovery.limit`.** A value above 100 now loads as 100 and logs a warning, so an old config still loads. `auth linkedin` and `auth mastodon` now print a short `Error: ...` line and exit 2 on any unexpected error.
 *   **Removed settings.** `audit.min_report_sample`, `discovery.sources` and `refresh_failure_count` in `state.json` did nothing. Old config files with these keys still load.
 *   **`state.json` gains a `mastodon` entry.** It holds only `refresh_warning_last_sent`, the date of the last revoked-token notice. `status` does not list it.
+*   **`tomli_w` replaced by `tomlkit`.** `auth mastodon` now keeps the comments in `config.toml`. Re-run `install.sh` to install the new dependency.
 
 ### Fixed
 
@@ -34,6 +35,8 @@
 *   `run` enriches a toot once, not once per platform.
 *   `status` shows the recent failures of a LinkedIn entry whose token is expired.
 *   `config-update` no longer appends a key again when its block sits behind another section's block.
+*   `auth mastodon` keeps the comments and blank lines of `config.toml` and changes only the `[mastodon]` keys.
+*   `auth linkedin` with a busy run lock now says that the token is saved and the state still says `auth_expired`, and names the command to run again. A busy lock no longer leaks a file descriptor.
 
 ### Changed
 

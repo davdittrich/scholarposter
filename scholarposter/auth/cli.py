@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import click
+import tomlkit
 import typer
 
 from scholarposter.auth.callback import (
@@ -125,11 +126,20 @@ def linkedin(
         typer.echo(f"Error: credentials saved to .env, but config could not be loaded: {_short(e)}", err=True)
         raise typer.Exit(code=2)
     state_mgr = StateManager.from_config(cfg, config.parent.resolve())
-    with state_mgr.lock():
+    if not state_mgr.acquire_lock():
+        typer.echo(
+            "Error: LinkedIn token saved to .env, but another scholarposter command is running, so the "
+            "state still says auth_expired. Run `scholarposter auth linkedin` again after it ends.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    try:
         state_mgr.update_platform_state("linkedin", PlatformState(
             auth_status="normal",
             refresh_warning_last_sent=None,
         ))
+    finally:
+        state_mgr.release_lock()
 
     typer.echo(f"LinkedIn authorized. Token expires {_expiry_date(tokens['expires_in'])}. Credentials saved to .env.")
 
@@ -233,19 +243,13 @@ def mastodon_auth(
 
 
 def _update_config_toml(config_path: Path, instance: str, credentials_file: str) -> None:
-    """Update [mastodon] section in config.toml via tomli_w. Preserves other sections."""
-    import tomllib
-    import tomli_w
-
+    """Update [mastodon] keys in config.toml via tomlkit. Keeps every other section, comment and blank line."""
     resolved = config_path if config_path.is_absolute() else config_path.resolve()
-    if resolved.exists():
-        with open(resolved, "rb") as f:
-            data = tomllib.load(f)
-    else:
-        data = {}
+    doc = tomlkit.parse(resolved.read_text(encoding="utf-8")) if resolved.exists() else tomlkit.document()
 
-    data.setdefault("mastodon", {})
-    data["mastodon"]["instance"] = instance
-    data["mastodon"]["credentials_file"] = credentials_file
+    if "mastodon" not in doc:
+        doc["mastodon"] = tomlkit.table()
+    doc["mastodon"]["instance"] = instance
+    doc["mastodon"]["credentials_file"] = credentials_file
 
-    atomic_write(resolved, tomli_w.dumps(data).encode("utf-8"))
+    atomic_write(resolved, tomlkit.dumps(doc).encode("utf-8"))
