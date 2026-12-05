@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-05
+
+First tagged release.
+
 ### Migration
 
 Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).

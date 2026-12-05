@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scholarposter"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-post from Mastodon to Bluesky and LinkedIn"
 authors = [
     {name = "Dennis Alexis Valin Dittrich", email = "dd+github@dr-dittrich.de"}
