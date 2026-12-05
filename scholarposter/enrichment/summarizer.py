@@ -311,12 +311,14 @@ def summarize_lemonade(
     prompt: str,
     timeout: int,
     ctx_size: int,
+    think_off: bool,
     preferred_models: list[str] | None = None,
     load_timeout: int = 180,
 ) -> Optional[str]:
     """Summarize text via Lemonade's OpenAI-compatible API.
 
     POSTs to {host}/v1/chat/completions with system/user messages and ctx_size.
+    think_off adds enable_thinking:false so a reasoning model returns the summary only.
     Auto-loads a model if none is loaded and model is empty.
     Returns the assistant's response text, or None after a WARNING on failure.
     A transport error (connection, timeout) raises BackendDown instead.
@@ -329,20 +331,19 @@ def summarize_lemonade(
         if not model:
             _fail("lemonade", "no model available")
             return None
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": text},
+        ],
+        "stream": False,
+        "ctx_size": ctx_size,
+    }
+    if think_off:
+        body["enable_thinking"] = False
     try:
-        response = httpx.post(
-            f"{host}/v1/chat/completions",
-            json={
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": text},
-                ],
-                "stream": False,
-                "ctx_size": ctx_size,
-            },
-            timeout=timeout,
-        )
+        response = httpx.post(f"{host}/v1/chat/completions", json=body, timeout=timeout)
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"].strip()
     except httpx.TransportError as exc:
@@ -517,6 +518,7 @@ def summarize(
                             timeout=config.lemonade.timeout_seconds,
                             preferred_models=config.lemonade.preferred_models,
                             ctx_size=config.lemonade.ctx_size,
+                            think_off=config.lemonade.think_off,
                             load_timeout=config.lemonade.load_timeout_seconds,
                         )
                 elif b == "ollama":

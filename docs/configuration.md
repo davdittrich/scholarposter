@@ -100,6 +100,7 @@ Backends are tried in list order; the first non-empty result wins. An old
 | `timeout_seconds` | `60` | Inference HTTP timeout |
 | `ctx_size` | `32768` | Context window (tokens), sent with every request and used for auto-loads |
 | `load_timeout_seconds` | `180` | Max seconds for model loading |
+| `think_off` | `true` | Send `enable_thinking: false` so a reasoning model returns the summary only. Verified on LFM3 only: set `false` for a model that rejects the field |
 | `preferred_models` | (see [summarization.md](summarization.md#lemonade-local-llm--preferred)) | Ordered model preference for auto-load; the first downloaded model in the list is selected |
 
 ### `[enrichment.summarization.ollama]`

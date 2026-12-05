@@ -164,6 +164,7 @@ model = "LFM3-1.7B-GGUF"                # empty = auto-detect from server
 host = "http://127.0.0.1:13305"
 timeout_seconds = 60                    # higher for cold starts
 ctx_size = 32768                        # sent with every request
+think_off = true                        # sends enable_thinking: false
 ```
 
 When `model` is empty, scholarposter automatically loads the best available model.

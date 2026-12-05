@@ -61,6 +61,7 @@ class LemonadeSummarizationConfig(BaseModel):
     timeout_seconds: int = 60  # inference timeout
     ctx_size: int = 32768  # context window for model loading (tokens)
     load_timeout_seconds: int = 180  # max time for model load (includes possible download)
+    think_off: bool = True  # send enable_thinking:false; verified on LFM3 only, set false for a model that rejects it
     preferred_models: list[str] = [
         # Tier 1: Best quality/size for CPU (3-4B, instruction-tuned)
         "Phi-4-mini-instruct-GGUF",         # 3.8B — beats 6-9B on accuracy benchmarks

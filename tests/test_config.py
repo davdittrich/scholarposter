@@ -161,6 +161,10 @@ class TestDefaults:
         cfg = load_config(minimal_config_file)
         assert isinstance(cfg.enrichment, EnrichmentConfig)
 
+    def test_lemonade_think_off_defaults_true(self, minimal_config_file):
+        cfg = load_config(minimal_config_file)
+        assert cfg.enrichment.summarization.lemonade.think_off is True
+
 
 class TestFullConfig:
     def test_bluesky_platform(self, full_config_file):

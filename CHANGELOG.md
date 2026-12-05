@@ -6,6 +6,10 @@
 
 - A timeout in a multi-chunk summarizer run now logs one WARNING (`Summarizer: <backend> failed: ReadTimeout`) before the next backend runs. It logged nothing before.
 
+### Changed
+
+- Lemonade requests now send `enable_thinking: false` by default. Set `think_off = false` in `[enrichment.summarization.lemonade]` to restore the old payload.
+
 ## 0.2.0 - 2026-12-05
 
 First tagged release.

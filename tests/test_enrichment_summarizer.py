@@ -418,7 +418,7 @@ class TestSummarizeFallbackLogging:
         try:
             with patch.object(_mod, "_ensure_lemonade_model", return_value=""):
                 assert summarize_lemonade("t", model="", host="http://127.0.0.1:13305",
-                                          prompt="p", timeout=5, ctx_size=32768) is None
+                                          prompt="p", timeout=5, ctx_size=32768, think_off=True) is None
         finally:
             logger.remove(lid)
         assert "Summarizer: lemonade failed: no model available" in messages, messages
@@ -431,7 +431,7 @@ class TestSummarizeFallbackLogging:
             return_value=httpx.Response(200, json={"choices": [{"message": {"content": "  "}}]}))
         try:
             assert summarize_lemonade("t", model="m", host="http://127.0.0.1:13305",
-                                      prompt="p", timeout=5, ctx_size=32768) is None
+                                      prompt="p", timeout=5, ctx_size=32768, think_off=True) is None
         finally:
             logger.remove(lid)
         assert "Summarizer: lemonade failed: empty content" in messages, messages
@@ -472,7 +472,7 @@ class TestSummarizeLemonade:
             })
         )
         result = summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=10, ctx_size=32768)
+                                    prompt="Summarize:", timeout=10, ctx_size=32768, think_off=True)
         assert result == "Test summary."
 
     @respx.mock
@@ -482,7 +482,7 @@ class TestSummarizeLemonade:
             return_value=httpx.Response(500, text="Internal Server Error")
         )
         result = summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=10, ctx_size=32768)
+                                    prompt="Summarize:", timeout=10, ctx_size=32768, think_off=True)
         assert result is None
 
     @respx.mock
@@ -497,7 +497,7 @@ class TestSummarizeLemonade:
         _respx.post("http://127.0.0.1:8000/v1/chat/completions").mock(side_effect=exc)
         with pytest.raises(BackendDown) as ei:
             summarize_lemonade("text", model="test-model", host="http://127.0.0.1:8000",
-                               prompt="Summarize:", timeout=1, ctx_size=32768)
+                               prompt="Summarize:", timeout=1, ctx_size=32768, think_off=True)
         assert (ei.value.reason, ei.value.timeout) == (type(exc).__name__, timeout)
 
     @respx.mock
@@ -516,7 +516,7 @@ class TestSummarizeLemonade:
             })
         )
         result = summarize_lemonade("text", model="", host="http://127.0.0.1:8000",
-                                    prompt="Summarize:", timeout=10, ctx_size=32768)
+                                    prompt="Summarize:", timeout=10, ctx_size=32768, think_off=True)
         assert result == "Auto summary."
         _mod._cached_lemonade_model = None  # cleanup
 
@@ -547,9 +547,23 @@ class TestSummarizeLemonade:
         route = respx.post("http://127.0.0.1:13305/v1/chat/completions").mock(
             return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}))
         summarize_lemonade("t", model="LFM3-1.7B-GGUF", host="http://127.0.0.1:13305",
-                           prompt="p", timeout=5, ctx_size=32768)
+                           prompt="p", timeout=5, ctx_size=32768, think_off=True)
         import json
         assert json.loads(route.calls[0].request.content)["ctx_size"] == 32768
+
+    @respx.mock
+    @pytest.mark.parametrize("think_off", [True, False])
+    def test_enable_thinking_key_follows_think_off(self, think_off: bool) -> None:
+        import json
+        route = respx.post("http://127.0.0.1:13305/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}))
+        summarize_lemonade("t", model="m", host="http://127.0.0.1:13305",
+                           prompt="p", timeout=5, ctx_size=32768, think_off=think_off)
+        body = json.loads(route.calls[0].request.content)
+        if think_off:
+            assert body["enable_thinking"] is False
+        else:
+            assert "enable_thinking" not in body
 
     @respx.mock
     def test_body_carries_ctx_size_on_auto_loaded_path(self) -> None:
@@ -562,7 +576,7 @@ class TestSummarizeLemonade:
             return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}))
         try:
             summarize_lemonade("t", model="", host="http://127.0.0.1:13305",
-                               prompt="p", timeout=5, ctx_size=4096)
+                               prompt="p", timeout=5, ctx_size=4096, think_off=True)
         finally:
             _mod._cached_lemonade_model = None
         body = json.loads(route.calls[0].request.content)
@@ -1294,6 +1308,16 @@ class TestChunkedSummarize:
         assert out[:2] == ("ext", "extractive")
         assert down == set()
         assert messages == ["Summarizer: lemonade failed: ReadTimeout"]
+
+    def test_lemonade_call_passes_config_think_off(self) -> None:
+        cfg = self._cfg(["lemonade"])
+        cfg.lemonade.think_off = False
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                   side_effect=self._echo) as fn:
+            summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
+                      prompt="Summarize:", config=cfg, down=set())
+        assert fn.call_count > 1
+        assert all(c.kwargs["think_off"] is False for c in fn.call_args_list)
 
     def test_timeout_in_a_single_call_marks_the_backend_down(self) -> None:
         from scholarposter.enrichment.summarizer import BackendDown
