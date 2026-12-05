@@ -60,8 +60,8 @@ An empty list rejects nothing. Multiple values may be combined.
 
 `"reply"` and `"self_thread_reply"` are independent values that split reply handling:
 
-- `"reply"` — skips replies to **other** accounts. Use this to suppress conversational responses.
-- `"self_thread_reply"` — skips replies to the **poster's own** previous toot. Use this to suppress thread continuations.
+- `"reply"`: skips replies to **other** accounts. Use this to suppress conversational responses.
+- `"self_thread_reply"`: skips replies to the **poster's own** previous toot. Use this to suppress thread continuations.
 
 A user who wants to cross-post thread continuations while suppressing conversational replies uses `"reply"` alone. A user who wants to skip all replies uses both values.
 
@@ -100,7 +100,7 @@ An empty list (the default) passes all toots.
 
 Hashtag rules are currently supported on **Bluesky only**. Adding `[[platforms.linkedin.hashtag_rules]]` in `config.toml` has no effect.
 
-Hashtag rules are distinct from hashtag filters. A rule does not reject posts — it prepends a hashtag to the post text when a trigger condition is met.
+Hashtag rules are distinct from hashtag filters. A rule does not reject posts; it prepends a hashtag to the post text when a trigger condition is met.
 
 ```toml
 [[platforms.bluesky.hashtag_rules]]

@@ -61,8 +61,9 @@ LinkedIn requires a thumbnail image for every article card. scholarposter upload
 uses the resulting `urn:li:image:…` as the card thumbnail.
 
 If the enrichment pipeline produced no thumbnail (e.g. the page has no OG image),
-scholarposter generates a fallback JPEG card (1200×627) using Pillow. The card
-renders the link title, domain, and ⚗️ branding. Disable with
+scholarposter generates a fallback JPEG card (1200×627 by default) using Pillow. The card
+shows the link title (up to two lines) and the word `scholarposter`. Size and colors come from
+`[enrichment.thumbnail_fallback]`, see [configuration.md](configuration.md#enrichmentthumbnail_fallback). Disable with
 `[enrichment.thumbnail_fallback] enabled = false`. If there is still no thumbnail
 (`media.enabled = false`, fallback disabled, or fallback generation fails), the post
 goes out text-only, without an article card. A failed thumbnail upload still fails the post.
@@ -105,7 +106,7 @@ Without the data the extractive step logs the WARNING
 `Summarizer: extractive failed: LookupError: nltk punkt_tab data missing` and gives no
 summary.
 
-Quality: sentences are extracted verbatim — accurate but mechanical. Sufficient for
+Quality: sentences are extracted verbatim, so they are accurate but mechanical. Sufficient for
 factual academic abstracts; less suitable for opinion pieces or articles that require
 paraphrase.
 
@@ -184,14 +185,14 @@ when GPU is available.
 ctx_size = 32768
 load_timeout_seconds = 180
 preferred_models = [
-    "Phi-4-mini-instruct-GGUF",         # 3.8B — best quality/size for CPU
-    "Qwen3-4B-Instruct-2507-GGUF",      # 4B — strongest fine-tuned performance
-    "Qwen3-8B-GGUF",                    # 8B — GPU recommended
-    "DeepSeek-Qwen3-8B-GGUF",           # 8B — GPU recommended
-    "Llama-3.2-3B-Instruct-GGUF",       # 3B — lightweight fallback
-    "Gemma-3-4b-it-GGUF",               # 4B — solid all-rounder
-    "Qwen3-1.7B-GGUF",                  # 1.7B — ultra-light
-    "Llama-3.2-1B-Instruct-GGUF",       # 1B — minimal hardware
+    "Phi-4-mini-instruct-GGUF",         # 3.8B, best quality/size for CPU
+    "Qwen3-4B-Instruct-2507-GGUF",      # 4B, strongest fine-tuned performance
+    "Qwen3-8B-GGUF",                    # 8B, GPU recommended
+    "DeepSeek-Qwen3-8B-GGUF",           # 8B, GPU recommended
+    "Llama-3.2-3B-Instruct-GGUF",       # 3B, lightweight fallback
+    "Gemma-3-4b-it-GGUF",               # 4B, solid all-rounder
+    "Qwen3-1.7B-GGUF",                  # 1.7B, ultra-light
+    "Llama-3.2-1B-Instruct-GGUF",       # 1B, minimal hardware
 ]
 ```
 
@@ -206,7 +207,7 @@ prioritizing instruction-following quality and CPU inference speed.
 
 | Tier | Model | Params | RAM (Q4_K_M) | Best for |
 |------|-------|--------|--------------|----------|
-| 1 (CPU) | Phi-4-mini-instruct-GGUF | 3.8B | ~2.5 GB | Best quality/size — beats 6–9B models on accuracy |
+| 1 (CPU) | Phi-4-mini-instruct-GGUF | 3.8B | ~2.5 GB | Best quality/size, beats 6–9B models on accuracy |
 | 1 (CPU) | Qwen3-4B-Instruct-2507-GGUF | 4B | ~2.8 GB | #1 in fine-tuned benchmarks, strong multilingual |
 | 2 (GPU) | Qwen3-8B-GGUF | 8B | ~5 GB | Strongest instruction-following at this tier |
 | 2 (GPU) | DeepSeek-Qwen3-8B-GGUF | 8B | ~5 GB | DeepSeek distillation quality |
@@ -218,14 +219,14 @@ prioritizing instruction-following quality and CPU inference speed.
 **CPU-first rationale.** scholarposter runs as an unattended cron job. GPU may not be
 available or may be dedicated to other workloads. Lemonade's llamacpp backend
 auto-selects CPU/GPU at runtime, but 3–4B models are fast on CPU while producing
-summaries nearly indistinguishable from larger models — summarization degrades less
+summaries nearly indistinguishable from larger models; summarization degrades less
 under quantization than code generation.
 
 **If you have a GPU:** Pull an 8B model (`lemonade pull Qwen3-8B-GGUF`) and it will
 be used automatically. Reorder `preferred_models` in config to prioritize it.
 
 **Quantization:** All models use Q4_K_M quantization, the community consensus for
-best quality/speed tradeoff on CPU — retains 90–95% of full-precision quality.
+best quality/speed tradeoff on CPU, retaining 90–95% of full-precision quality.
 
 **Context window:** Default `ctx_size = 32768`. Each call gets at most
 `ctx_size - prompt_bytes` bytes of text, where `prompt_bytes` is the longest prompt the
@@ -275,7 +276,7 @@ variable to agy, add it to `_ENV_NAMES` in `scholarposter/agy_client.py`.
 ### Install
 
 ```bash
-# Install agy — see https://github.com/davdittrich/agy for install instructions
+# Install agy: see https://github.com/davdittrich/agy for install instructions
 # Verify:
 agy --version
 ```
@@ -396,7 +397,7 @@ prompt = "In one sentence, describe the main finding of this research for a non-
 max_chars = 150
 ```
 
-The extractive backend ignores the prompt — it uses statistical sentence selection
+The extractive backend ignores the prompt; it uses statistical sentence selection
 rather than generative text.
 
 ---

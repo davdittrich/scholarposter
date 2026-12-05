@@ -4,6 +4,27 @@
 
 All commands accept `--config PATH` (default: `config.toml`). The `run`, `status`, `retry`, and `set-watermark` commands additionally accept `--verbose` (DEBUG logging to stderr) and `--quiet` (suppress INFO, show WARNING and above).
 
+The config directory is the directory that holds the config file. `.env` and every state file live there ([configuration.md](configuration.md#state)). Only `run` and `retry` write the log file; the other commands log to stderr.
+
+## Exit codes
+
+This table is the one owner of the exit codes. A Click usage error (for example `--limit 0`) exits 2 for every command.
+
+| Command | 0 | 1 | 2 |
+|---------|---|---|---|
+| `run` | Done, including a failed post, no new toot, or a busy lock (another instance runs) | Missing or invalid config; revoked Mastodon token (HTTP 401) | Invalid `--platform` |
+| `retry` | The post succeeded, or the lock is busy | The post failed or was skipped; platform not configured; missing or invalid config; revoked Mastodon token | Invalid `--platform` |
+| `status` | Done, including an empty state | Invalid config (a missing config only warns and shows local state) | |
+| `config validate` | Config printed | Missing or invalid config | Unknown action |
+| `config-update` | Done or already up to date | The shipped example is missing | |
+| `bibliography` | Done, including an empty bibliography | Corrupt bibliography; invalid config | Unknown `--format` |
+| `enrich` | Done | No enrichment data; invalid config | |
+| `discover` | Done, including no new papers | Invalid config; empty or corrupt bibliography; digest failed or `digest_email` unset with `--email-digest` | Unknown mode; invalid `--since` |
+| `audit` | Done, including no matching record | Missing or invalid config; audit disabled | Invalid `--since` or `--until` |
+| `sync-engagement` | Done with no errors | Missing or invalid config; audit disabled; busy lock; Bluesky credentials missing or login failed; one or more records failed | |
+| `set-watermark` | Done, or you declined the prompt | Missing or invalid config; busy lock; Mastodon error with `--date` | Not exactly one of `--toot-id`, `--toot-url`, `--date`; invalid platform, URL or date |
+| `auth linkedin`, `auth mastodon` | Authorized, or you declined the overwrite prompt of `auth mastodon` | | Any error, with one `Error: ...` line |
+
 ---
 
 ## Core Commands
@@ -29,11 +50,11 @@ Behavior:
 - On success: saves metadata to `bibliography.json` for DOI-enriched posts
 - On failure: sends notification, records error in state. A failure that matches the stored `last_error` for the same toot and platform sends no new notice, so a cron job does not repeat it every run. A changed error or a new toot sends again.
 - The last-processed ID moves only forward and only after a real outcome: a post (success or permanent failure), or a page where every toot is filtered. A skipped result (missing credentials, Bluesky login failure, expired LinkedIn token) and a retryable failure that still fails after the retries (HTTP 429, connection error) record the error but leave the ID, so the next run tries the same toot again.
-- `--dry-run` writes no durable state: it does not move the last-processed ID, never prunes `audit.jsonl`, builds no notifiers and sends no alert. What remains is the audit line marked `dry_run` (when audit is on), the enrichment cache and the lock file.
+- `--dry-run` writes no durable state: it does not move the last-processed ID, never prunes `audit.jsonl`, builds no notifiers, sends no alert, and writes no log file. What remains is the audit line marked `dry_run` (when audit is on; it can rotate a full audit file), the enrichment cache and the lock file. A Bluesky dry run still logs in to Bluesky.
 - Retries transient errors up to 2 times with backoff (1 s, 2 s); `run` and `retry` share one loop. Both platforms retry only HTTP 429 and connection failures, never a 5xx or a read timeout, because the post may already exist. Bluesky retries only before the first chunk exists.
 - A LinkedIn HTTP 401 (on the post or on an image or thumbnail upload) is a skipped result that sets `auth_status` to `auth_expired` in state (shown by `status`); later runs skip LinkedIn until you re-run `scholarposter auth linkedin`.
 - If a multi-chunk Bluesky thread fails mid-way, scholarposter deletes already-posted chunks before returning the failure. The failure is permanent: the last-processed ID moves on and the next run does not repeat the toot. Re-post it with `scholarposter retry --platform bluesky --toot-id <id>`.
-- Appends ⚗️ to Bluesky posts when room permits (omitted if the final chunk fills the 300-grapheme limit), hyperlinked to the scholarposter GitHub repository.
+- Appends a brand symbol (U+2697) to the last Bluesky chunk when it fits in 300 graphemes. The symbol links to the scholarposter repository. With `include_source_link` (default on), a mammoth symbol (U+1F9A3) that links to the toot precedes it; when both do not fit, the brand symbol goes alone.
 
 ### `retry`
 
@@ -74,7 +95,7 @@ Only Bluesky records are synced. LinkedIn records are skipped. Bluesky records w
 
 ### `set-watermark`
 
-Configure the crossposting watermark — the toot after which the next `run` begins.
+Configure the crossposting watermark: the toot after which the next `run` begins.
 
 ```bash
 scholarposter set-watermark (--toot-id INT | --toot-url URL | --date YYYY-MM-DD) [options]
@@ -83,9 +104,9 @@ scholarposter set-watermark (--toot-id INT | --toot-url URL | --date YYYY-MM-DD)
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--platform` | `all` | Platform to update: `bluesky`, `linkedin`, or `all` |
-| `--toot-id INT` | — | Set watermark to this toot ID directly |
-| `--toot-url URL` | — | Extract toot ID from a Mastodon URL |
-| `--date YYYY-MM-DD` | — | Find the last toot before midnight UTC on this date (requires Mastodon credentials configured in `config.toml`) |
+| `--toot-id INT` | none | Set watermark to this toot ID directly |
+| `--toot-url URL` | none | Extract toot ID from a Mastodon URL |
+| `--date YYYY-MM-DD` | none | Find the last toot before midnight UTC on this date (requires Mastodon credentials configured in `config.toml`) |
 | `--dry-run` | off | Print what would be set without writing state (for `--date`, the API lookup still executes) |
 | `--yes` / `-y` | off | Skip confirmation prompt |
 
@@ -111,7 +132,7 @@ scholarposter set-watermark --toot-id 113456789012345678 --yes
 ```
 
 When `--date` finds no toot before the given date (e.g. the account had no toots that early, or
-the date is in the future), the `last_toot_id` key is deleted from `state.json` — the next `run`
+the date is in the future), the command sets the ID to `None`, which removes the `last_toot_id` key from `state.json`. The next `run`
 fetches from the beginning of the timeline. The `--date` mode pages up to 20,000 toots (500 pages
 of 40) before giving up.
 
@@ -123,8 +144,9 @@ Show last-posted toot ID, status, pending count, last error, and recent failure 
 scholarposter status
 ```
 
-Queries the Mastodon API for pending toot count (up to 50). Pending shows `?` if
-the API is unreachable.
+Queries the Mastodon API for the pending toot count: toots newer than `last_toot_id`, replies excluded, counted up to 50 (shown as `50+`). Pending shows `?` if
+the API is unreachable or the platform has no `last_toot_id`. The `mastodon` entry of `state.json` (the revoked-token alert date) is not listed.
+With an invalid config, `status` exits 1. With a missing config it warns and reads the state files of the working directory.
 
 When a platform has accumulated failure history, `status` shows a `Recent failures (N):` block
 immediately after the per-platform line, listing the last 10 failures with timestamp, toot ID,
@@ -142,7 +164,7 @@ Authorize scholarposter to post to LinkedIn via OAuth 2.0.
 | `--config` | `config.toml` | Path to config file (`.env` is resolved from the same directory) |
 | `--port` | `8080` | Local port for the OAuth callback server |
 
-Requires `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` in `.env`. See [auth-linkedin.md](auth-linkedin.md) for setup.
+Requires `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` in the `.env` file of the config directory (the shell environment does not count). Without them, the command prints the setup steps and exits 2. See [auth-linkedin.md](auth-linkedin.md) for setup.
 
 ### `scholarposter auth mastodon`
 
@@ -153,7 +175,7 @@ Register an OAuth app on a Mastodon instance and authorize scholarposter via the
 | `--config` | `config.toml` | Path to config file (`.env` is resolved from the same directory) |
 | `--port` | `8080` | Local port for the OAuth callback server (desktop mode) |
 
-Prompts for the instance URL the first time, or reads `MASTODON_INSTANCE` from `.env` on subsequent runs. Opens your browser to the Mastodon authorization page (or prints the URL on headless servers). Writes `pytooter_clientcred.secret` and `pytooter_usercred.secret` (`chmod 600`) and updates the `[mastodon]` section of `config.toml`. See [auth-mastodon.md](auth-mastodon.md) for details.
+Prompts for the instance URL the first time, or reads `MASTODON_INSTANCE` from the `.env` file in the config directory on later runs (the shell environment does not count). With an existing credentials file and no `MASTODON_INSTANCE`, it asks before it overwrites them. Opens your browser to the Mastodon authorization page (or prints the URL on headless servers). Writes `pytooter_clientcred.secret` and `pytooter_usercred.secret` (`chmod 600`) and updates the `[mastodon]` section of `config.toml`. See [auth-mastodon.md](auth-mastodon.md) for details.
 
 ### `config validate`
 
@@ -179,7 +201,7 @@ scholarposter config-update --diff     # show unified diff of proposed changes
 | `--dry-run` | off | Print additions without writing |
 | `--diff` | off | Show unified diff without writing |
 
-Reads `config.toml` and the shipped `config.example.toml`, then appends any missing keys as commented-out lines at EOF. Sensitive fields (`access_token`, `smtp_password`, etc.) are shown as `"<redacted>"`. Running twice is safe — each key is appended at most once.
+Reads `config.toml` and the shipped `config.example.toml`, then appends any missing keys as commented-out lines at EOF. Sensitive fields (`access_token`, `smtp_password`, etc.) are shown as `"<redacted>"`. Running twice is safe: each key is appended at most once.
 
 ---
 
@@ -227,8 +249,7 @@ Each entry in `bibliography.json` contains:
 Entries are deduplicated by DOI, ignoring case and any `doi.org` prefix. When the same paper is shared to multiple platforms, the `platforms` list is merged in first-seen order.
 
 If `bibliography.json` is not valid JSON or not a list, scholarposter moves it to
-`bibliography.json.bak` (an existing `.bak` is kept, and the bad file stays) and stops with an
-error that names the path. Fix or remove the file, then run the command again.
+`bibliography.json.bak` and raises an error that names the path. `bibliography` and `discover` exit 1; `run` and `retry` log `Bibliography not updated` and carry on. After the move, `bibliography.json` no longer exists, so the next command starts an empty bibliography. To recover the entries, repair the `.bak` file (a JSON list) and rename it to `bibliography.json`. If a `.bak` file already exists, scholarposter keeps it and leaves the bad file in place: remove or repair one of the two files.
 
 ### `enrich`
 
@@ -240,19 +261,19 @@ scholarposter enrich URL [--json] [--no-summarize]
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--config` | `config.toml` | Path to config file |
 | `--json` | off | Machine-readable JSON output (excludes body_text/thumbnail_bytes) |
 | `--summarize/--no-summarize` | on | Include/skip summarization |
 
 The `--json` flag outputs all enrichment fields including:
-- `link_type` — `"file"` or `"webpage"` (based on Content-Type or URL extension)
-- `crossref_title`, `crossref_abstract` — Crossref-specific metadata (separate from OG)
-- `card_description`, `card_title` — resolved card text after three-tiered priority and sanitization
-- `enrichment_rank` — link quality score (4=DOI, 3=file, 2=has title or description, 1=bare)
+- `link_type`: `"file"` or `"webpage"` (based on Content-Type or URL extension)
+- `crossref_title`, `crossref_abstract`: Crossref-specific metadata (separate from OG)
+- `card_description`, `card_title`: resolved card text after three-tiered priority and sanitization
+- `enrichment_rank`: link quality score (4=DOI, 3=file, 2=has title or description, 1=bare)
 
 Human-readable output shows Title, DOI, Abstract (truncated to 200 chars), Resolved URL, and Summary.
 
-Works without a config file (falls back to defaults). Useful for quick paper
-triage from the terminal.
+Without a config file it uses the default settings and keeps its cache in the working directory. An invalid config exits 1. `enrich` does not load `.env`.
 
 ### `discover`
 
@@ -266,7 +287,7 @@ scholarposter discover [--mode MODE] [--since DATE] [--limit N] [--json] [--wide
 |------|---------|-------------|
 | `--config` | `config.toml` | Path to config file |
 | `--mode` | (config modes) | Traversal mode: `cited-by`, `cites`, `co-cited`, or `all`. An unknown name exits 2. |
-| `--since` | (none) | Restrict results to papers published from this date (YYYY-MM-DD) |
+| `--since` | (none) | Keep papers published in the year of this date or later (YYYY-MM-DD). Only the first four characters count: `2025-06-01` keeps all of 2025. A paper without a year stays. |
 | `--limit` | `discovery.limit` (20) | Maximum number of suggestions, 1-100 |
 | `--json` | off | Machine-readable JSON output on stdout. The digest steps still run; their status lines go to stderr. |
 | `--wide` | off | Print full-length titles without truncation |
@@ -279,7 +300,7 @@ Traversal modes:
 - `co-cited`: papers frequently cited alongside your seeds by the same citing papers.
 - `all`: runs all three modes and merges results.
 
-Excludes papers already in `bibliography.json`. Uses the OpenAlex polite pool; set `etiquette_email` in `[enrichment.crossref]` for priority access.
+Excludes papers already in `bibliography.json`. Uses the OpenAlex polite pool; set `etiquette_email` in `[enrichment.crossref]` for priority access. The seeds are the DOIs in `bibliography.json`: without any entry, the command exits 1. Results are cached in `discovery_cache.json` for `discovery.cache_ttl_hours` (no cache when it is 0). `discover` does not load `.env`: `SMTP_USER` and `SMTP_PASSWORD` for the digest must come from the process environment.
 
 **Operational dependency:** Requires internet access to `api.openalex.org`. Returns zero results when the API is unavailable.
 
@@ -298,13 +319,13 @@ scholarposter audit [--platform PLATFORM] [--since DATE] [--until DATE] [--statu
 | `--since` | (none) | Show records from this date onwards (YYYY-MM-DD) |
 | `--until` | (none) | Show records up to this date, inclusive (YYYY-MM-DD) |
 | `--status` | (all) | Filter by status: `posted`, `failed`, or `dry_run` |
-| `--limit` | (none) | Maximum number of records to display |
+| `--limit` | (none) | Show at most this many records: the first matches in file order, which is oldest first |
 | `--json` | off | Output raw JSON-lines |
-| `--csv` | off | Output CSV |
+| `--csv` | off | Output CSV. With `--json`, `--json` wins. |
 
 **Prerequisite:** `[audit] enabled = true` must be set in `config.toml`. The command exits with an error if audit logging is disabled.
 
-The default tabular output shows: timestamp, toot ID, platform, status, DOI, LLM backend used, summary character count, and Bluesky engagement (likes and reposts, if synced).
+The default tabular output shows: timestamp, toot ID, platform, status, DOI, LLM backend used, summary character count, token count, cost, and Bluesky engagement (likes and reposts, or `unsynced`). A record without a readable timestamp passes the `--since` and `--until` filters.
 
 #### Audit record schema
 

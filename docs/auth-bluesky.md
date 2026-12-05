@@ -1,6 +1,6 @@
 # Bluesky authentication
 
-scholarposter authenticates to Bluesky with an app password — no OAuth flow required.
+scholarposter authenticates to Bluesky with an app password. No OAuth flow is needed.
 
 ## Create an app password
 

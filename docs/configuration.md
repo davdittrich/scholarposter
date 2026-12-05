@@ -20,7 +20,7 @@ One section per platform (`bluesky`, `linkedin`).
 | Key | Default | Description |
 |-----|---------|-------------|
 | `enabled` | `true` | Set to `false` to disable |
-| `include_source_link` | `true` | **Bluesky only.** Add 🦣 link back to the original Mastodon post |
+| `include_source_link` | `true` | **Bluesky only.** Add a mammoth symbol (U+1F9A3) that links back to the original Mastodon post. Another platform that sets this key gets a warning at load: the key has no effect |
 
 ### `[platforms.<name>.filters]`
 
@@ -41,7 +41,7 @@ See [filtering.md](filtering.md) for evaluation order, content type definitions,
 
 ### `[[platforms.<name>.hashtag_rules]]`
 
-> **Bluesky only.** LinkedIn ignores this table if present.
+> **Bluesky only.** LinkedIn ignores this table if present, and the config load logs a warning.
 
 Prepend a hashtag when the original toot contains specific trigger hashtags.
 
@@ -75,7 +75,7 @@ backend setup.
 |-----|---------|-------------|
 | `enabled` | `true` | |
 | `backends` | `["lemonade", "ollama", "agy", "extractive"]` | Ordered list of `"lemonade"`, `"ollama"`, `"agy"`, `"extractive"`; no duplicates; the first answer wins. The default list can send text to cloud `agy`: remove `"agy"` to stay local |
-| `max_chars` | `150` | Truncate summary to this length |
+| `max_chars` | `150` | A summary over this length ends at a word boundary with `…`. The link card then cuts the description to 150 graphemes (title: 70) |
 | `prompt` | (academic summary prompt) | System prompt for LLM backends; default targets a one-sentence summary (~150 chars) for link card display |
 
 `max_chars` controls the link card description length (visible on Bluesky and LinkedIn). The summary appears only in the link card description, not appended to the post text. A three-tiered priority determines the card content: DOI-enriched links use the Crossref abstract; file links (PDFs) use the AI summary; web pages use the OG description with AI summary as fallback. See [summarization.md](summarization.md) for details.
@@ -197,7 +197,7 @@ ntfy and Signal notifiers log a warning on any HTTP 4xx/5xx response.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `level` | `"INFO"` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
-| `file` | `"scholarposter.log"` | Log file path |
+| `file` | `"scholarposter.log"` | Log file path. A relative path resolves against the config directory; an absolute path stays as it is. An empty string turns the file off. Only `run` and `retry` write it, and `--dry-run` writes none. Every other command logs to stderr. Keep cron output out of this file (use `scholarposter.cron.log`, see [migration.md](migration.md#2-change-the-cron-log-file)) |
 | `rotation` | `"10 MB"` | Rotate when file exceeds this size |
 | `retention` | `"30 days"` | Delete logs older than this |
 
@@ -207,17 +207,20 @@ ntfy and Signal notifiers log a warning on any HTTP 4xx/5xx response.
 |-----|---------|-------------|
 | `state_file` | `"state.json"` | Per-platform toot tracking |
 | `cache_file` | `"cache.json"` | DOI/URL enrichment cache |
-| `lock_file` | `"scholarposter.lock"` | One lock for every command that writes state: `run`, `retry`, `set-watermark` and `sync-engagement` (it rewrites `audit.jsonl`) |
+| `lock_file` | `"scholarposter.lock"` | One lock for every command that writes state: `run`, `retry`, `set-watermark`, `auth linkedin` and `sync-engagement` (it rewrites `audit.jsonl`). Do not delete it: the OS drops the lock when the process ends, so a crash leaves no stale lock |
 | `bibliography_file` | `"bibliography.json"` | Bibliography of DOI-enriched posts |
 
 State files are resolved relative to the directory containing `config.toml`, not the
 working directory. This ensures all commands (`run`, `retry`, `status`, `bibliography`,
 `enrich`, `discover`) read and write the same files regardless of where you invoke
-scholarposter from. All state files are written atomically (write to a temp file, then
+scholarposter from. One exception: when the config file is missing, `status`,
+`bibliography`, `enrich` and `discover` fall back to the working directory. All state files are written atomically (write to a temp file, then
 rename) and created with `0o600` permissions; no partial write is visible to a
-concurrent reader. A fifth file, `discovery_cache.json`, appears in the same directory
-after the first `discover` run; it is safe to delete and rebuilds automatically, at
-the cost of additional OpenAlex API calls.
+concurrent reader. Two more files appear in the same directory after the first `discover`
+run with `cache_ttl_hours > 0`: `discovery_cache.json` and its lock file
+`discovery_cache.json.lock`. Both are safe to delete. The cache rebuilds automatically, at
+the cost of additional OpenAlex API calls. A `state.json` entry named `mastodon` holds
+the date of the last revoked-token notice; `status` does not list it.
 
 ---
 
@@ -244,7 +247,7 @@ key in this section is ignored.
 |-----|---------|-------------|
 | `modes` | `["cited-by", "cites"]` | Traversal modes to run by default; valid values: `"cited-by"`, `"cites"`, `"co-cited"`, `"all"`. `"all"` runs all three modes. The config loads with any value; `discover` exits 2 on an unknown name. |
 | `limit` | `20` | Maximum number of candidates `discover` returns when `--limit` is not given; range 1-100 (the OpenAlex page size). A value above 100 loads as 100 and logs a warning. A value below 1 fails to load |
-| `digest_email` | (none) | Email address for discovery digests; required when `--email-digest` is passed to `discover` |
+| `digest_email` | (none) | Email address for discovery digests; required when `--email-digest` is passed to `discover`. A newline in the value is a config error |
 | `digest_auto` | `false` | Send a digest email automatically on every `discover` run when results are non-empty. Requires `digest_email` to be set; logs a warning and skips if absent. |
 | `cache_ttl_hours` | `24` | Time-to-live for cached discovery results, in hours |
 
@@ -262,6 +265,12 @@ Controls the composite score used to rank candidates. Candidates with higher sco
 ## Environment variables
 
 scholarposter loads credentials from a `.env` file via python-dotenv. Store `.env` alongside `config.toml` with `chmod 600` permissions.
+
+Which command reads what:
+
+- `run`, `retry`, `status` and `sync-engagement` load `.env` from the config directory into the process environment. A variable that is already set in the shell wins.
+- `auth linkedin` and `auth mastodon` read `.env` directly. They ignore the shell environment, so `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` and `MASTODON_INSTANCE` must sit in the file.
+- Every other command (`enrich`, `discover`, `bibliography`, `audit`, `config`, `config-update`, `set-watermark`) does not load `.env`. `discover --email-digest` reads `SMTP_USER` and `SMTP_PASSWORD` from the process environment only.
 
 | Variable | Required | Description |
 |----------|----------|-------------|

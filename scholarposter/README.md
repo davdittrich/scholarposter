@@ -18,7 +18,7 @@
 
 Invariants:
 - `StateManager.lock()` raises `RuntimeError("Could not acquire lock")` if the non-blocking `flock` fails. `update_platform_state` and `append_audit` log a warning when called without the lock [state.py:StateManager].
-- The CLI never calls `StateManager.lock()` for `run` or `retry`; they call `acquire_lock()` and exit 0 on contention. `set-watermark` and `sync-engagement` exit 1 on contention. Only [auth/cli.py] uses `lock()` [cli.py:run] [cli.py:retry] [cli.py:set_watermark_cmd] [cli.py:sync_engagement_cmd].
+- No command calls `StateManager.lock()`; each calls `acquire_lock()`. `run` and `retry` exit 0 on contention. `set-watermark` and `sync-engagement` exit 1. `auth linkedin` exits 2 after it saves the token [cli.py:run] [cli.py:retry] [cli.py:set_watermark_cmd] [cli.py:sync_engagement_cmd] [auth/cli.py:linkedin]. All of them use the one `scholarposter.lock`.
 - State, cache and `.env` writes are atomic (temp file, then rename) with mode 0o600 [state.py:StateManager._atomic_write] [env_writer.py:write_env].
 - `append_audit` never raises; write failures are logged. It is a no-op when `audit_file` is `None`. Rotation renames the file to a timestamped archive when it reaches `audit_rotation_max_bytes` [state.py:StateManager.append_audit].
 - `_check_env_permissions` warns when `.env` or the credentials file has group or other permission bits set. It checks the config-directory `.env` that `run` loads, not a `.env` found from the working directory; only `run` and `retry` call it [cli.py:_check_env_permissions].
@@ -30,7 +30,7 @@ Invariants:
 
 Side effects:
 - File I/O under the config directory (`.env`, state, cache, bibliography, audit, lock) [state.py] [env_writer.py] [cli.py].
-- `run` calls `prune_audit()` at startup (deletes old audit records), except under `--dry-run`. `run` and `retry` write the loguru file `logging.file` (default `scholarposter.log`), except under `--dry-run` [cli.py:run] [cli.py:retry] [config.py:LoggingConfig].
+- `run` calls `prune_audit()` at startup (deletes old audit records), except under `--dry-run`. `run` and `retry` write the loguru file `logging.file` (default `scholarposter.log`, resolved against the config directory), except under `--dry-run`; other commands log to stderr only [cli.py:run] [cli.py:retry] [config.py:LoggingConfig].
 - `sync-engagement` takes the run lock `scholarposter.lock` [cli.py:sync_engagement_cmd]. `discover` writes `discovery_cache.json` next to the config when `cache_ttl_hours > 0` [cli.py:discover]. `config-update` rewrites `config.toml` atomically via `atomic_write` [state.py:atomic_write, cli.py:config_update_cmd].
 - `run` sends a LinkedIn token-expiry notification (7 days before expiry), and `run` and `retry` send a notification when Mastodon answers 401. Each platform gets one a day: the date is `refresh_warning_last_sent` in `state.json`, under `linkedin` or `mastodon` (`status` shows only posting platforms). Both go to the notifiers of the config file given by `--config`. Dry-run sends neither [cli.py:_check_linkedin_token_expiry] [cli.py:_alert_once_per_day].
 - `summarize_via_agy` adds `--model` when a model is set [agy_client.py].
@@ -49,7 +49,7 @@ Side effects:
 ## Global Side Effects
 - Network: Mastodon, Bluesky (AT Protocol), LinkedIn REST, OpenAlex, Crossref, Lemonade, Ollama, ntfy, Signal REST, SMTP, OAuth endpoints.
 - Subprocesses: `agy`, `lemonade`.
-- Files: `state.json`, `cache.json`, `bibliography.json`, `scholarposter.lock`, audit JSONL, `scholarposter.log`, discovery cache, `.env`, `config.toml`.
+- Files: `state.json`, `cache.json`, `bibliography.json`, `scholarposter.lock`, audit JSONL, `scholarposter.log`, `discovery_cache.json` and its `.json.lock`, `.env`, `config.toml`, and the `pytooter_*.secret` files that `auth mastodon` writes. The cron output file `scholarposter.cron.log` belongs to the crontab, not to the program.
 
 ## System Verification
 - Run: `source .venv/bin/activate && pytest`

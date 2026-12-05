@@ -1,4 +1,4 @@
-# scholarposter ⚗️
+# scholarposter
 
 ![Stars](https://img.shields.io/github/stars/davdittrich/scholarposter?style=flat-square)
 ![Forks](https://img.shields.io/github/forks/davdittrich/scholarposter?style=flat-square)
@@ -6,8 +6,8 @@
 ![Python](https://img.shields.io/badge/python-3.11+-blue?style=flat-square)
 ![Coverage](https://img.shields.io/badge/coverage-88%25-yellow?style=flat-square)
 
-scholarposter cross-posts from Mastodon to Bluesky and LinkedIn — resolving DOIs,
-fetching Crossref abstracts, and building link cards automatically.
+scholarposter cross-posts from Mastodon to Bluesky and LinkedIn. It resolves DOIs,
+fetches Crossref abstracts, and builds link cards.
 
 ## Features
 
@@ -16,7 +16,7 @@ fetching Crossref abstracts, and building link cards automatically.
 - **Filter** by hashtag, content type, or reblog status per platform
 - **Summarize** shared papers into link card descriptions via Lemonade, Ollama, agy (cloud), or extractive fallback
 - **Export** a BibTeX bibliography that grows automatically with each paper you share
-- **Enrich** any URL from the terminal — DOI, title, abstract, summary
+- **Enrich** any URL from the terminal: DOI, title, abstract, summary
 - **Discover** new papers matching your interests via OpenAlex
 - **Notify** on failure via ntfy, Signal, or email
 
@@ -51,9 +51,9 @@ flowchart TD
     F[Enriched post] --> F1[Resolve card title + description]
     F1 --> G{Platform}
     G -->|Bluesky| H[Thread + facets + one link card per chunk]
-    H --> I[Optional 🦣 link back to source]
+    H --> H2[Optional link back to the toot]
     G -->|LinkedIn| I[Article card with best link]
-    H & I --> J[Update state + bibliography]
+    H2 & I --> J[Update state + bibliography]
 ```
 
 ---
@@ -68,10 +68,11 @@ cd scholarposter-src
 ./install.sh ~/scholarposter
 ```
 
-The script creates a virtualenv, installs dependencies, and scaffolds `config.toml`
-and `.env` from their examples. It creates both files with mode 0600. Re-running
-reinstalls the package in place without overwriting config. It does not upgrade
-dependencies beyond the floors in `pyproject.toml`.
+The script creates a virtualenv, installs the package with its dependencies, and
+downloads the nltk `punkt_tab` data that the extractive summarizer needs. It scaffolds
+`config.toml` and `.env` from their examples, with mode 0600. Re-running the script
+reinstalls the package in place and never overwrites `config.toml` or `.env`. It does
+not upgrade dependencies beyond the floors in `pyproject.toml`.
 
 Verify:
 
@@ -83,13 +84,19 @@ The install script symlinks `scholarposter` to `~/.local/bin/`. If that director
 not on your PATH, the script prints the line to add to your shell rc file. It never
 edits the file itself.
 
+### Upgrading
+
+Pull the new source and run `./install.sh` again with the same destination. Then follow
+[docs/migration.md](docs/migration.md). It lists the crontab edit, the files to delete,
+and the config keys that changed.
+
 ### Post-install setup
 
-- [ ] **Mastodon credentials** — run `scholarposter auth mastodon` (see [docs/auth-mastodon.md](docs/auth-mastodon.md))
-- [ ] **Edit `config.toml`** — set instance URL and credentials file path
-- [ ] **Bluesky credentials** — see [docs/auth-bluesky.md](docs/auth-bluesky.md)
-- [ ] **LinkedIn credentials** — run `scholarposter auth linkedin` (see [docs/auth-linkedin.md](docs/auth-linkedin.md))
-- [ ] **Summarization** (optional) — see [docs/summarization.md](docs/summarization.md)
+- [ ] **Mastodon credentials**: run `scholarposter auth mastodon` (see [docs/auth-mastodon.md](docs/auth-mastodon.md))
+- [ ] **Edit `config.toml`**: set the instance URL and the credentials file path
+- [ ] **Bluesky credentials**: see [docs/auth-bluesky.md](docs/auth-bluesky.md)
+- [ ] **LinkedIn credentials**: run `scholarposter auth linkedin` (see [docs/auth-linkedin.md](docs/auth-linkedin.md))
+- [ ] **Summarization** (optional): see [docs/summarization.md](docs/summarization.md)
 
 ---
 
@@ -103,8 +110,11 @@ scholarposter run --platform bluesky   # single platform
 scholarposter run --dry-run            # simulate without posting
 ```
 
-Each invocation processes the oldest unprocessed post. Schedule via cron to work
-through your backlog automatically.
+Each invocation processes the oldest unprocessed post that passes your filters.
+Schedule it with cron to work through your backlog. A post that fails still ends
+the run with exit code 0; read `scholarposter status` or your notifications.
+`--dry-run` writes no durable state and sends no alerts (the exact rule is in
+[docs/commands.md](docs/commands.md#run)).
 
 ### Retrying a failed post
 
@@ -112,7 +122,8 @@ through your backlog automatically.
 scholarposter retry --platform bluesky --toot-id 123456789
 ```
 
-Fetches the specific toot by ID, re-enriches it, and posts to the given platform.
+Fetches the toot by ID, enriches it again, and posts it to the given platform. Use it
+for a Bluesky thread that failed midway: the next `run` does not repeat that toot.
 
 ### Checking status
 
@@ -173,7 +184,9 @@ To receive an email digest, set `digest_email` in `[discovery]` and pass
 `--email-digest`. Set `digest_auto = true` to send it automatically on every
 non-empty run. The digest uses SMTP (defaults to `localhost:25`; uses the first
 `[[notifications.backends]]` entry of `type = "email"` that sets `smtp_host`, `from_addr` and `to_addr`).
-Subject: `scholarposter discovery digest — YYYY-MM-DD: N new candidates`.
+Subject: `scholarposter discovery digest — YYYY-MM-DD: N new candidates`. The digest
+needs TLS (see [docs/configuration.md](docs/configuration.md#email-smtp)), and `discover`
+reads `SMTP_USER` and `SMTP_PASSWORD` from the process environment only, not from `.env`.
 
 ### Querying the audit log
 
@@ -186,7 +199,7 @@ scholarposter audit --status failed           # filter by status
 scholarposter audit --since 2026-01-01        # date range
 scholarposter audit --json                    # raw JSON-lines output
 scholarposter audit --csv                     # CSV for spreadsheets
-scholarposter audit --limit 20                # most recent 20 records
+scholarposter audit --limit 20                # first 20 matching records (oldest first)
 ```
 
 ### Syncing Bluesky engagement
@@ -220,21 +233,15 @@ scholarposter config-update --dry-run  # preview additions without writing
 scholarposter config-update --diff     # show unified diff of proposed changes
 ```
 
-Appends any keys present in the shipped example but absent from your `config.toml`, as commented-out lines at EOF. Safe to run repeatedly — each key is appended at most once.
+Appends any keys present in the shipped example but absent from your `config.toml`, as commented-out lines at EOF. Safe to run repeatedly: each key is appended at most once.
 
 ---
 
 ## Global flags
 
-The `run`, `status`, and `retry` commands accept:
-
-| Flag | Effect |
-|------|--------|
-| `--config PATH` | Config file (default: `config.toml`) |
-| `--verbose` | DEBUG logging to stderr |
-| `--quiet` | Suppress INFO, show WARNING and above |
-
-Full CLI reference: [docs/commands.md](docs/commands.md)
+Every command takes `--config PATH` (default `config.toml`). `run`, `status`, `retry`
+and `set-watermark` also take `--verbose` and `--quiet`. The full option list and the
+exit codes are in [docs/commands.md](docs/commands.md).
 
 ---
 
@@ -245,22 +252,24 @@ See [docs/configuration.md](docs/configuration.md) for the complete reference.
 
 Key sections:
 
-- `[mastodon]` — instance URL and credentials file
-- `[platforms.bluesky]` / `[platforms.linkedin]` — per-platform filters, media, hashtag rules (see [docs/filtering.md](docs/filtering.md))
-- `[enrichment]` — DOI lookup, summarization (4 backends), URL unshortening
-- `[[notifications.backends]]` — failure alerts (ntfy, signal, email)
-- `[logging]` / `[state]` — log rotation, state file paths
+- `[mastodon]`: instance URL and credentials file
+- `[platforms.bluesky]` and `[platforms.linkedin]`: per-platform filters, media, hashtag rules (see [docs/filtering.md](docs/filtering.md))
+- `[enrichment]`: DOI lookup, summarization (4 backends), URL unshortening
+- `[[notifications.backends]]`: failure alerts (ntfy, signal, email)
+- `[logging]` and `[state]`: log rotation, state file paths
+- `[audit]` and `[discovery]`: the audit log and paper discovery
 
-State files (`state.json`, `cache.json`, `bibliography.json`, lock file) are resolved
-relative to the directory containing `config.toml`, so all commands operate on the
-same files regardless of working directory.
+State files (`state.json`, `cache.json`, `bibliography.json`, the lock file) and the
+log file live in the directory that holds `config.toml`, so every command that finds
+its config uses the same files from any working directory. See
+[docs/configuration.md](docs/configuration.md#state) for the exceptions.
 
 ---
 
 ## Summarization
 
 scholarposter generates a one-sentence summary (~150 characters) and places it in the
-link card description on Bluesky and LinkedIn — not in the post text. The default
+link card description on Bluesky and LinkedIn, not in the post text. The default
 `backends` list tries `lemonade → ollama → agy → extractive`. `agy` sends the text to a
 cloud service when both local backends fail: remove `"agy"` from `backends` to stay local.
 
@@ -290,21 +299,21 @@ PATH=/usr/local/bin:/usr/bin:/bin:/home/user/.local/bin
 
 ### Migrating an existing crontab (log file moved)
 
-The log file named by `[logging] file` now resolves against the config directory, as documented. Before, a relative path such as the default `scholarposter.log` landed in the directory cron ran from, usually `$HOME`. An old crontab that redirects cron output to `<config dir>/scholarposter.log` now shares that file with the loguru log, and the two writers corrupt log rotation.
-
-Edit the crontab once (`crontab -e`) and change the redirect target from `scholarposter.log` to `scholarposter.cron.log`:
-
-```
->> /home/user/scholarposter/scholarposter.cron.log 2>&1
-```
-
-Re-running `install.sh` does not change an existing crontab. If an old `scholarposter.log` sits in your home directory, you can delete it.
+The program writes its own log to `scholarposter.log` in the config directory, so the
+cron output goes to `scholarposter.cron.log`. An old crontab that redirects to
+`scholarposter.log` needs a one-time edit. See
+[docs/migration.md](docs/migration.md#2-change-the-cron-log-file) for the before and
+after lines.
 
 ---
 
 ## Notifications
 
-Push notifications on failure (max 1 per platform per run):
+`run` sends one failure notice per failed platform. It sends none when the same error
+repeats for the same toot, so a cron job does not repeat it every 30 minutes. `retry`
+sends no failure notice. Two other alerts go to the same backends, at most once a day
+each: a LinkedIn token that expires within 7 days, and a revoked Mastodon token.
+Backends:
 
 ```toml
 [[notifications.backends]]
@@ -325,7 +334,7 @@ See [docs/configuration.md](docs/configuration.md) for Signal and email backends
 
 ```
 scholarposter/
-├── cli.py                  # Typer CLI — commands + auth sub-app
+├── cli.py                  # Typer CLI: commands + auth sub-app
 ├── config.py               # Pydantic config models + TOML loading
 ├── models.py               # UnifiedPost, LinkType, card_description/card_title, PostResult
 ├── state.py                # JSON state/cache, file locking, bibliography
@@ -347,7 +356,7 @@ scholarposter/
 │   └── digest.py           #   format_table + send_digest (SMTP)
 ├── env_writer.py           # Atomic .env read/write with 0600 permissions
 ├── auth/
-│   ├── cli.py              # scholarposter auth linkedin | mastodon — OAuth sub-app
+│   ├── cli.py              # scholarposter auth linkedin | mastodon (OAuth sub-app)
 │   ├── oauth.py            # LinkedIn token exchange and member URN lookup
 │   └── callback.py         # Desktop HTTP callback server + headless paste
 ├── enrichment/
@@ -380,11 +389,14 @@ scholarposter/
 | No posts, no errors | All toots processed | `scholarposter status` to check |
 | `HTTP 401` on LinkedIn | Token expired (60-day TTL) | Re-run OAuth; see [docs/auth-linkedin.md](docs/auth-linkedin.md) |
 | Summarization falls back to extractive | LLM backends unreachable | Check PATH; verify Lemonade/Ollama running; see [docs/summarization.md](docs/summarization.md) |
-| Images downsampled | Source too large | Expected — Bluesky enforces ~976 KB blob limit |
+| Images downsampled | Source larger than `max_image_size_kb` | Expected: Bluesky enforces a ~976 KB blob limit |
 | `ModuleNotFoundError` | Wrong Python binary | Use full path: `.venv/bin/scholarposter` |
 | `Config not found` | Missing config.toml | Run `install.sh`, or copy `scholarposter/data/config.example.toml` to `config.toml` |
 | After upgrade, new features don't appear in config | Missing config keys | Run `scholarposter config-update` to append new options |
-| `Missing BLUESKY_EMAIL env var` | .env not loaded | Verify `.env` exists and has credentials |
+| `Missing BLUESKY_EMAIL or BLUESKY_PASSWORD env vars` | `.env` missing or not in the config directory | Verify that `.env` sits next to `config.toml` and holds both keys |
+| `Config error: ...` | `config.toml` fails validation (for example an old `backend` key) | Fix the named key; see [docs/configuration.md](docs/configuration.md) |
+| `bibliography.json is corrupt` | The file is invalid JSON or not a list | The original is kept as `bibliography.json.bak`; see [docs/commands.md](docs/commands.md#bibliography) |
+| `LinkedIn token expired. Run: scholarposter auth linkedin` | A 401 marked the token as expired | Run `scholarposter auth linkedin` |
 | `Mastodon token revoked` | App authorization removed | Re-run `scholarposter auth mastodon`; see [docs/auth-mastodon.md](docs/auth-mastodon.md) |
 
 ---
@@ -426,18 +438,17 @@ High-altitude index of the per-package contracts. Each linked file lists Interfa
 
 - scholarposter: [./scholarposter/README.md](./scholarposter/README.md) - Typer CLI cross-poster. Local modules `__main__`, `cli`, `collector`, `config`, `models`, `state`, `filters`, `bibliography`, `env_writer`, `agy_client`, plus the subpackages `adapters`, `audit`, `auth`, `discovery`, `enrichment` and `notifications`. Only `enrichment` has a contract file.
   - enrichment: [./scholarposter/enrichment/README.md](./scholarposter/enrichment/README.md) - `EnrichmentPipeline` and summarizer backends.
-- `tldr-scholar/`: no contract. Commit `4aae982` moved it to a separate repository; leftovers remain on disk.
 
 ### Global Invariants
 
-- `StateManager.lock` raises `RuntimeError` on contention (`scholarposter/state.py`). `run` and `retry` do not use it: they call `acquire_lock()` and exit 0 on contention; `set-watermark` and `sync-engagement` call it too and exit 1 (`scholarposter/cli.py`).
+- `StateManager.lock` raises `RuntimeError` on contention (`scholarposter/state.py`), but no command calls it. Every command calls `acquire_lock()` instead: `run` and `retry` exit 0 on contention; `set-watermark` and `sync-engagement` exit 1; `auth linkedin` exits 2 after it saves the token (`scholarposter/cli.py`, `scholarposter/auth/cli.py`).
 - State, cache, `bibliography.json` and `.env` writes are atomic and mode 0o600 (`StateManager._atomic_write`, `write_env`).
 - Summarizer order is the `backends` list (default lemonade, ollama, agy, extractive); the first non-empty result wins, and an old `backend` key is a config error.
 - Process rule, not enforced in code: a config field change updates `scholarposter/data/config.example.toml` in the same commit. Only the round-trip test `tests/test_config_update.py` checks that the example loads.
 
 ### Global Side Effects
 
-- File I/O under the config directory (`state.json`, cache, `audit.jsonl`, `bibliography.json`, `scholarposter.lock`, `discovery_cache.json`, `scholarposter.log`, `.env`, `config.toml` rewrite by `config-update`).
+- File I/O under the config directory (`state.json`, cache, `audit.jsonl`, `bibliography.json`, `scholarposter.lock`, `discovery_cache.json` and its `discovery_cache.json.lock`, `scholarposter.log`, `.env`, `pytooter_clientcred.secret`, `pytooter_usercred.secret`, and the `config.toml` rewrites by `config-update` and `auth mastodon`).
 - Network: Mastodon API, Bluesky, LinkedIn, OpenAlex, Crossref, Lemonade, Ollama, SMTP, ntfy, Signal.
 - Subprocesses: `agy` for cloud summaries; `lemonade` for model list and load (`enrichment/summarizer.py`).
 

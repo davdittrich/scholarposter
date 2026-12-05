@@ -1,6 +1,6 @@
 # LinkedIn authentication
 
-scholarposter automates LinkedIn OAuth 2.0 — you run one command, click "Allow"
+scholarposter automates LinkedIn OAuth 2.0. You run one command, click "Allow"
 in your browser, and token management (storage and expiry warning) is
 handled automatically.
 
@@ -13,12 +13,12 @@ This manual step takes about 15 minutes. You only do it once.
 1. Go to [LinkedIn Developer Portal](https://www.linkedin.com/developers/apps) and click **Create app**.
 2. Fill in App name (e.g. "scholarposter"), associate it with a LinkedIn Company Page, upload a logo, and agree to the terms.
 3. On the **Products** tab, request access to:
-   - **Share on LinkedIn** or **Community Management API** (for posting — name varies by app type)
+   - **Share on LinkedIn** or **Community Management API** (for posting; the name varies by app type)
    - **Sign In with LinkedIn using OpenID Connect** (required for the userinfo endpoint that resolves your member URN)
 
-   If you already have a LinkedIn app with these products approved, you can reuse it —
+   If you already have a LinkedIn app with these products approved, you can reuse it:
    just add the redirect URI and copy the Client ID/Secret.
-4. LinkedIn reviews requests manually — approval usually takes 1-3 business days.
+4. LinkedIn reviews requests manually, and approval usually takes 1-3 business days.
 5. On the **Auth** tab, add this **Authorized Redirect URI**:
    ```
    http://localhost:8080/callback
@@ -54,7 +54,7 @@ On headless servers (no display), the command prints the authorization URL and p
 |-------|----------|------------|
 | Access token | 60 days | scholarposter warns 7 days before expiry via notifications |
 
-No auto-refresh — LinkedIn restricts refresh tokens to partner programs. When the
+There is no auto-refresh: LinkedIn restricts refresh tokens to partner programs. When the
 token expires, re-run `scholarposter auth linkedin`.
 
 ---
@@ -63,11 +63,12 @@ token expires, re-run `scholarposter auth linkedin`.
 
 | Symptom | Fix |
 |---------|-----|
-| `LinkedIn requires OAuth setup` | Run `scholarposter auth linkedin` |
-| `LinkedIn: token expired` or `HTTP 401` | Access token expired (60-day lifetime) or rejected, on the post or on an image or thumbnail upload. The run records `auth_expired` and skips LinkedIn. Re-run `scholarposter auth linkedin`; success resets the state |
+| `LinkedIn OAuth setup required` (from `auth linkedin`) | `LINKEDIN_CLIENT_ID` or `LINKEDIN_CLIENT_SECRET` is missing in the `.env` file of the config directory. Add both, then run the command again. The command exits 2 |
+| `Missing LINKEDIN_ACCESS_TOKEN or LINKEDIN_OWNER_URN env vars` (from `run`) | Run `scholarposter auth linkedin`. The run skips LinkedIn until you do |
+| `LinkedIn token expired. Run: scholarposter auth linkedin` or `LinkedIn token rejected (HTTP 401)` | Access token expired (60-day lifetime) or rejected, on the post or on an image or thumbnail upload. The run records `auth_expired` and skips LinkedIn. Re-run `scholarposter auth linkedin`; success resets the state |
 | `LinkedIn token saved to .env, but another scholarposter command is running` | `auth linkedin` could not take the run lock to reset the state (a cron run holds it). The token is saved, but the state still says `auth_expired` and `run` skips LinkedIn. Wait for the other command to end (check with `ps`), then run `scholarposter auth linkedin` again |
 | `credentials saved to .env, but config could not be loaded` | The token is saved. Fix `--config`, then run `scholarposter auth linkedin` again to reset the auth state |
-| `Port 8080 is in use` | Use `--port 9090` (update redirect URI in LinkedIn app to match) |
+| `Port 8080 is in use. Retry with --port <N>.` | Use `--port 9090` (update the redirect URI in the LinkedIn app to match) |
 
 Check token status: `scholarposter status`
 

@@ -4,6 +4,8 @@
 
 ### Migration
 
+Follow the step-by-step upgrade guide in [docs/migration.md](docs/migration.md).
+
 *   **Log file location.** `[logging] file` now resolves against the config directory, not the working directory. Existing crontabs that redirect cron output to `<config dir>/scholarposter.log` must redirect to `scholarposter.cron.log` instead, or the cron output and the log share one file. Edit the crontab by hand (`crontab -e`); `install.sh` only fixes new installs. See "Migrating an existing crontab" in the README.
 *   **`agy` timeout.** `[agy] timeout_seconds` now applies to each `agy` call, not to a whole summary.
 *   **One lock file.** `scholarposter.lock` now guards `sync-engagement` too. The `audit.lock` file is gone. Delete it by hand.
