@@ -225,7 +225,6 @@ def run(
         platforms_to_run = (
             list(cfg.platforms.keys()) if platform == "all" else [platform]
         )
-        notified_platforms: set[str] = set()
 
         # B1: lazy init — only call mastodon.me() when a first enabled platform is reached
         user_id: Optional[str] = None
@@ -266,7 +265,7 @@ def run(
 
             post = pipeline.enrich(post)
 
-            result = _dispatch_with_retry(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
+            result = _dispatch_with_retry(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr)
 
             _record_outcome(state_mgr, cfg, plat, post, result, dry_run)
 
@@ -274,13 +273,11 @@ def run(
                 logger.info(f"[{plat}] Posted {post.source_id}: {result.post_url}")
             else:
                 logger.error(f"[{plat}] Failed to post {post.source_id}: {result.error}")
-                if plat not in notified_platforms:
-                    for notifier in notifiers:
-                        try:
-                            notifier.notify(plat, post.source_id, result.error or "unknown error")
-                        except Exception as e:
-                            logger.warning(f"Notification dispatch failed: {e}")
-                    notified_platforms.add(plat)
+                for notifier in notifiers:
+                    try:
+                        notifier.notify(plat, post.source_id, result.error or "unknown error")
+                    except Exception as e:
+                        logger.warning(f"Notification dispatch failed: {e}")
     finally:
         state_mgr.release_lock()
 
@@ -388,7 +385,6 @@ def _dispatch_post(
     dry_run: bool,
     cfg: Optional[ScholarposterConfig] = None,
     state_mgr: Optional[StateManager] = None,
-    env_path: Optional[Path] = None,
 ) -> PostResult:
     """Instantiate adapter and post. Validates credentials before API calls."""
     if platform == "bluesky":
@@ -633,7 +629,7 @@ def retry(
         raw_toot = mastodon.status(toot_id)
         post = collector.toot_to_unified_post(raw_toot)
         post = pipeline.enrich(post)
-        result = _dispatch_with_retry(platform, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
+        result = _dispatch_with_retry(platform, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr)
 
         _record_outcome(state_mgr, cfg, platform, post, result, dry_run)
 
@@ -1273,7 +1269,7 @@ def audit_cmd(
 def sync_engagement_cmd(
     config: Path = typer.Option(Path("config.toml"), "--config", help="Path to config.toml"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print planned updates without writing"),
-    force: bool = typer.Option(False, "--force", help="Re-sync records already synced"),
+    force: bool = typer.Option(False, "--force", help="Also re-sync posts older than 7 days that are already synced"),
 ) -> None:
     """Sync Bluesky likes/reposts into audit.jsonl (FR-93)."""
     from scholarposter.audit.engagement import sync_engagement

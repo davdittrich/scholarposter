@@ -49,8 +49,6 @@ class MediaAttachment(BaseModel):
     alt_text: Optional[str] = None
     width: Optional[int] = None
     height: Optional[int] = None
-    size_bytes: Optional[int] = None
-    duration_seconds: Optional[float] = None
 
     @model_validator(mode="after")
     def derive_media_type(self) -> "MediaAttachment":
@@ -89,7 +87,6 @@ class LinkEnrichment(BaseModel):
     doi: Optional[str] = None
     summary: Optional[str] = None
     body_text: Optional[str] = None
-    thumbnail_url: Optional[str] = None
     thumbnail_bytes: Optional[bytes] = None
     link_type: LinkType = LinkType.WEBPAGE
     crossref_title: Optional[str] = None
@@ -177,10 +174,6 @@ class PostResult(BaseModel):
     auth_expired: bool = False
     chunk_count: int = 1
 
-    @property
-    def is_success(self) -> bool:
-        return self.status == PostStatus.POSTED
-
 
 class PlatformState(BaseModel):
     last_toot_id: Optional[int] = None
@@ -188,7 +181,6 @@ class PlatformState(BaseModel):
     last_posted_at: Optional[datetime] = None
     last_error: Optional[str] = None
     auth_status: str = "normal"
-    refresh_failure_count: int = 0
     refresh_warning_last_sent: Optional[date] = None
 
 

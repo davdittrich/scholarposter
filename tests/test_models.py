@@ -53,8 +53,6 @@ class TestMediaAttachment:
         assert att.alt_text is None
         assert att.width is None
         assert att.height is None
-        assert att.size_bytes is None
-        assert att.duration_seconds is None
 
     def test_full(self):
         att = MediaAttachment(
@@ -63,12 +61,9 @@ class TestMediaAttachment:
             alt_text="A research presentation",
             width=1920,
             height=1080,
-            size_bytes=5_000_000,
-            duration_seconds=120.5,
         )
         assert att.media_type == MediaType.VIDEO
         assert att.alt_text == "A research presentation"
-        assert att.duration_seconds == 120.5
 
     def test_media_type_derived_from_mime(self):
         att = MediaAttachment(url="https://example.com/doc.pdf", mime_type="application/pdf")
@@ -85,7 +80,6 @@ class TestLinkEnrichment:
         assert link.doi is None
         assert link.summary is None
         assert link.body_text is None
-        assert link.thumbnail_url is None
         assert link.thumbnail_bytes is None
 
     def test_full(self):
@@ -97,7 +91,6 @@ class TestLinkEnrichment:
             doi="10.1000/xyz123",
             summary="A study of Nash equilibria with applications to auction theory.",
             body_text="Full article text here...",
-            thumbnail_url="https://journal.example.com/og-image.jpg",
             thumbnail_bytes=b"\xff\xd8\xff\xe0",
         )
         assert link.doi == "10.1000/xyz123"
@@ -312,7 +305,7 @@ class TestPostResult:
             status=PostStatus.POSTED,
             post_url="https://bsky.app/profile/user/post/abc123",
         )
-        assert result.is_success is True
+        assert result.status == PostStatus.POSTED
         assert result.error is None
 
     def test_failure(self):
@@ -321,12 +314,12 @@ class TestPostResult:
             status=PostStatus.FAILED,
             error="Rate limit exceeded",
         )
-        assert result.is_success is False
+        assert result.status == PostStatus.FAILED
         assert result.post_url is None
 
     def test_skipped(self):
         result = PostResult(platform="bluesky", status=PostStatus.SKIPPED)
-        assert result.is_success is False
+        assert result.status == PostStatus.SKIPPED
 
 
 class TestPlatformState:
@@ -353,7 +346,6 @@ class TestPlatformState:
 
     def test_refresh_fields_defaults(self):
         ps = PlatformState()
-        assert ps.refresh_failure_count == 0
         assert ps.refresh_warning_last_sent is None
 
 

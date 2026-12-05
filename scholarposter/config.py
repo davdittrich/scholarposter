@@ -199,7 +199,6 @@ class AuditConfig(BaseModel):
 
     enabled: bool = False
     file: str = "audit.jsonl"
-    min_report_sample: int = 3
     # Enforced by StateManager (audit rotation and retention)
     rotation_max_mb: int = 50
     retention_days: int = 365
@@ -225,7 +224,6 @@ class DiscoveryConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = False
-    sources: list[str] = ["openalex"]
     modes: list[str] = ["cited-by", "cites"]
     limit: int = Field(20, ge=1, le=100)  # OpenAlex per_page max is 100
     digest_email: Optional[str] = None

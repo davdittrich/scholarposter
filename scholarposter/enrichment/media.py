@@ -1,4 +1,4 @@
-"""Media enrichment: image resizing/conversion, and media download."""
+"""Media enrichment: image resizing and media download."""
 from __future__ import annotations
 
 import io
@@ -50,20 +50,6 @@ def resize_image(
     # Final attempt at lowest quality
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=10)
-    return buf.getvalue()
-
-
-def convert_to_jpeg(img_bytes: bytes) -> bytes:
-    """Convert image bytes to JPEG format.
-
-    Opens the image, converts to RGB, and saves as JPEG.
-    Raises on invalid image bytes.
-    """
-    img = Image.open(io.BytesIO(img_bytes))
-    if img.mode != "RGB":
-        img = img.convert("RGB")
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=85)
     return buf.getvalue()
 
 

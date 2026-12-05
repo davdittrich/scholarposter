@@ -228,7 +228,6 @@ Records every cross-post attempt as a JSON line in a `.jsonl` file. Required by 
 |-----|---------|-------------|
 | `enabled` | `false` | Write an audit record for each cross-post attempt |
 | `file` | `"audit.jsonl"` | Log file path; resolved relative to the config directory |
-| `min_report_sample` | `3` | Minimum number of records before the `audit` command displays aggregate statistics |
 | `rotation_max_mb` | `50` | Rotate the audit log when it exceeds this size in MB. On rotation, the existing file is renamed to `audit.YYYYMMDD-HHMMSS-ffffff.jsonl` and a fresh log begins. Set to `0` to disable rotation. |
 | `retention_days` | `365` | On each `run`, delete audit records older than this many days. Set to `0` to retain records indefinitely. |
 
@@ -242,7 +241,6 @@ before the `discover` command runs traversal.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `enabled` | `false` | Enable citation graph discovery |
-| `sources` | `["openalex"]` | Data sources for graph traversal |
 | `modes` | `["cited-by", "cites"]` | Traversal modes to run by default; valid values: `"cited-by"`, `"cites"`, `"co-cited"`, `"all"`. `"all"` runs all three modes. |
 | `limit` | `20` | Maximum number of candidates to return; range 1-100 (the OpenAlex page size). A larger value fails to load |
 | `digest_email` | (none) | Email address for discovery digests; required when `--email-digest` is passed to `discover` |

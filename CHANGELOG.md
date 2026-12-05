@@ -6,6 +6,22 @@
 
 *   **Log file location.** `[logging] file` now resolves against the config directory, not the working directory. Existing crontabs that redirect cron output to `<config dir>/scholarposter.log` must redirect to `scholarposter.cron.log` instead, or the cron output and the log share one file. Edit the crontab by hand (`crontab -e`); `install.sh` only fixes new installs. See "Migrating an existing crontab" in the README.
 *   **`agy` timeout.** `[agy] timeout_seconds` now applies to each `agy` call, not to a whole summary.
+*   **One lock file.** `scholarposter.lock` now guards `sync-engagement` too. The `audit.lock` file is gone. Delete it by hand.
+*   **Corrupt `bibliography.json`.** A corrupt file now stops the commands that read it. The file is kept as `bibliography.json.bak`. Fix or remove the `.bak` file, then run the command again.
+*   **`install.sh`.** The script no longer edits your shell rc file. It prints the `PATH` line for you to add.
+*   **Removed settings.** `audit.min_report_sample`, `discovery.sources` and `refresh_failure_count` in `state.json` did nothing. Old config files with these keys still load.
+
+### Fixed
+
+*   Watermark: the last-processed toot ID moves only on a real outcome (see Changed).
+*   Mail: TLS is verified, a login without TLS is refused, and the digest uses the configured port and login. ntfy and Signal HTTP errors are no longer treated as success.
+*   Install: `install.sh` copies the neutral packaged example, creates `config.toml` and `.env` with mode 0600, and leaves the shell rc alone.
+*   DOIs compare case-insensitively everywhere. BibTeX keys no longer collide, and `doi` and `url` fields are written raw.
+*   Bluesky: mentions and tags follow the atproto reference. A failure on a later chunk rolls back the earlier chunks. Text over 3000 bytes is refused.
+*   LinkedIn: a 401 now marks the token as expired and skips the post. Only 429 and connect errors retry, so a 5xx or a timeout no longer double-posts. A link post without a thumbnail goes out as text.
+*   Engagement: a synced post is re-synced for 7 days, a bad audit line is kept as it is, and calls to Bluesky pause 0.2 s.
+*   PDF links are opened once and closed.
+*   `.gitignore` no longer hides `scholarposter/config.py`. It ignores `discovery_cache.json` and `*.json.lock`.
 
 ### Changed
 

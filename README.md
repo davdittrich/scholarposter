@@ -196,9 +196,9 @@ After posting, fetch current like and repost counts from Bluesky and write
 them back into `audit.jsonl` (requires `[audit] enabled = true`):
 
 ```bash
-scholarposter sync-engagement                 # sync all unsynced posts
+scholarposter sync-engagement                 # sync new posts; re-sync posts younger than 7 days
 scholarposter sync-engagement --dry-run       # preview without writing
-scholarposter sync-engagement --force         # re-sync already-synced posts
+scholarposter sync-engagement --force         # also re-sync synced posts older than 7 days
 ```
 
 Requires Bluesky credentials in `.env` (`BLUESKY_EMAIL` and `BLUESKY_PASSWORD`).
