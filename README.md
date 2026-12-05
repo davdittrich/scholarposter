@@ -411,3 +411,30 @@ Run with coverage:
 ```bash
 pytest --cov=scholarposter --cov-report=term-missing
 ```
+
+## Repository Blueprint (EGM contracts)
+
+High-altitude index of the per-package contracts. Each linked file lists Interface, Invariants and Side Effects for its directory.
+
+### Subdirectories & System Boundaries
+
+- scholarposter: [./scholarposter/README.md](./scholarposter/README.md) - Typer CLI cross-poster. Local modules `__main__`, `cli`, `collector`, `config`, `models`, `state`, `filters`, `bibliography`, `env_writer`, `agy_client`, plus the subpackages `adapters`, `audit`, `auth`, `discovery`, `enrichment` and `notifications`. Only `enrichment` has a contract file.
+  - enrichment: [./scholarposter/enrichment/README.md](./scholarposter/enrichment/README.md) - `EnrichmentPipeline` and summarizer backends.
+- `tldr-scholar/`: no contract. Commit `4aae982` moved it to a separate repository; leftovers remain on disk.
+
+### Global Invariants
+
+- `StateManager.lock` raises `RuntimeError` on contention (`scholarposter/state.py`). `run` and `retry` do not use it: they call `acquire_lock()` and exit 0 on contention; `set-watermark` calls it too and exits 1 (`scholarposter/cli.py`).
+- State, cache, `bibliography.json` and `.env` writes are atomic and mode 0o600 (`StateManager._atomic_write`, `write_env`).
+- Summarizer order is the `backends` list (default lemonade, ollama, agy, extractive); the first non-empty result wins, and an old `backend` key is a config error.
+- Process rule, not enforced in code: a config field change updates `scholarposter/data/config.example.toml` in the same commit. Only the round-trip test `tests/test_config_update.py` checks that the example loads.
+
+### Global Side Effects
+
+- File I/O under the config directory (`state.json`, cache, `audit.jsonl`, `bibliography.json`, `scholarposter.lock`, `<audit>.lock`, `discovery_cache.json`, `scholarposter.log`, `.env`, `config.toml` rewrite by `config-update`).
+- Network: Mastodon API, Bluesky, LinkedIn, OpenAlex, Crossref, Lemonade, Ollama, SMTP, ntfy, Signal.
+- Subprocesses: `agy` for cloud summaries; `lemonade` for model list and load (`enrichment/summarizer.py`).
+
+### System Verification
+
+- Run: `source .venv/bin/activate && pytest`
