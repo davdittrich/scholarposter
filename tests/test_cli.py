@@ -182,8 +182,14 @@ class TestEnvPermissions:
 
     def test_missing_env_no_error(self, tmp_path):
         from scholarposter.cli import _check_env_permissions
-        # Should not raise
-        _check_env_permissions(None, tmp_path / ".env")
+        from loguru import logger
+        messages = []
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            _check_env_permissions(None, tmp_path / ".env")  # must not raise
+        finally:
+            logger.remove(lid)
+        assert messages == []
 
 
 # ---------------------------------------------------------------------------

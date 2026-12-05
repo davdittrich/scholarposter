@@ -325,8 +325,15 @@ class TestStateManagerAppendAudit:
         sm = StateManager(state_dir=tmp_path, audit_file=audit_file)
         # Simulate a write error; lock not held (warn suppressed in test).
         # The critical property: OSError from the write must not propagate.
-        with patch("scholarposter.state.os.open", side_effect=OSError("no space")):
-            sm.append_audit({"toot_id": "1"})  # Must not raise
+        from loguru import logger
+        messages = []
+        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+        try:
+            with patch("scholarposter.state.os.open", side_effect=OSError("no space")):
+                sm.append_audit({"toot_id": "1"})  # Must not raise
+        finally:
+            logger.remove(lid)
+        assert any("Audit write failed" in m and "no space" in m for m in messages)
 
 
 # ─── scholarposter audit subcommand ──────────────────────────────────────────
