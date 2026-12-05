@@ -16,6 +16,14 @@ _DOI_PATTERN = re.compile(r"10\.\d{4,9}/[-.;()/:\w]+")
 _TRAILING_PUNCT = ".;,:"
 
 
+_RESOLVER_PREFIX = re.compile(r"^(?:https?://)?(?:dx\.)?doi\.org/", re.IGNORECASE)
+
+
+def normalize_doi(doi: str) -> str:
+    """Canonical DOI for comparison: no resolver prefix, lowercase (DOIs are case-insensitive)."""
+    return _RESOLVER_PREFIX.sub("", doi.strip()).lower()
+
+
 def _clean_doi(raw: str) -> str:
     """Strip trailing sentence punctuation from a DOI match."""
     return raw.rstrip(_TRAILING_PUNCT)

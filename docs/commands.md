@@ -194,7 +194,10 @@ scholarposter bibliography [--format bibtex|json|markdown] [--output FILE]
 | `--format` | `bibtex` | Output format |
 | `--output` / `-o` | stdout | Write to file instead of stdout |
 
-BibTeX output escapes all LaTeX special characters (`& % $ # _ { } ~ ^ \`).
+BibTeX output escapes all LaTeX special characters (`& % $ # _ { } ~ ^ \`) in
+`author` and `title`. The `doi` and `url` fields are written as is. Keys look like
+`doi_10_1234_foo`; when two entries give the same key, each gets a letter suffix
+(`a`, `b`, `c`, ...).
 Publication year is extracted from Crossref metadata when available.
 
 #### Bibliography fields
@@ -213,7 +216,11 @@ Each entry in `bibliography.json` contains:
 | `platforms` | Platforms shared to (e.g. `["bluesky", "linkedin"]`) |
 | `source_toot_id` | Mastodon toot ID that contained the DOI |
 
-Entries are deduplicated by DOI. When the same paper is shared to multiple platforms, the `platforms` list is merged.
+Entries are deduplicated by DOI, ignoring case and any `doi.org` prefix. When the same paper is shared to multiple platforms, the `platforms` list is merged in first-seen order.
+
+If `bibliography.json` is not valid JSON or not a list, scholarposter moves it to
+`bibliography.json.bak` (an existing `.bak` is kept, and the bad file stays) and stops with an
+error that names the path. Fix or remove the file, then run the command again.
 
 ### `enrich`
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from scholarposter.models import BibliographyEntry
 
@@ -22,21 +23,34 @@ def _bibtex_key(doi: str) -> str:
     return "doi_" + re.sub(r"[^a-zA-Z0-9]", "_", doi)
 
 
+def _letters(n: int) -> str:
+    """1 -> a, 26 -> z, 27 -> aa."""
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(97 + r) + s
+    return s
+
+
 def to_bibtex(entries: list[BibliographyEntry]) -> str:
     """Format bibliography entries as BibTeX."""
     lines: list[str] = []
-    for entry in entries:
-        key = _bibtex_key(entry.doi)
+    bases = [_bibtex_key(e.doi) for e in entries]
+    counts = Counter(bases)
+    seen: Counter = Counter()
+    for entry, key in zip(entries, bases):
+        if counts[key] > 1:  # suffix a, b, c only on collision
+            seen[key] += 1
+            key += _letters(seen[key])
         year = str(entry.publication_year or entry.shared_at.year)
         authors = " and ".join(_escape_bibtex(a) for a in entry.authors) if entry.authors else ""
-        escaped_doi = _escape_bibtex(entry.doi)
         lines.append(f"@article{{{key},")
         if authors:
             lines.append(f"  author = {{{authors}}},")
         lines.append(f"  title = {{{_escape_bibtex(entry.title)}}},")
         lines.append(f"  year = {{{year}}},")
-        lines.append(f"  doi = {{{escaped_doi}}},")
-        lines.append(f"  url = {{https://doi.org/{escaped_doi}}},")
+        lines.append(f"  doi = {{{entry.doi}}},")
+        lines.append(f"  url = {{https://doi.org/{entry.doi}}},")
         lines.append("}")
         lines.append("")
     return "\n".join(lines)

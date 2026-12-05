@@ -1027,6 +1027,7 @@ def discover(
     import json as json_mod
 
     from scholarposter.discovery.graph import cited_by as _cited_by, cites as _cites, co_cited as _co_cited
+    from scholarposter.enrichment.doi import normalize_doi
 
     state_mgr, cfg = _load_config_and_state(config)
     email = cfg.enrichment.crossref.etiquette_email if cfg else ""
@@ -1058,7 +1059,7 @@ def discover(
                    err=True)
         raise typer.Exit(code=1)
 
-    seed_dois = [e["doi"] for e in bib if e.get("doi")]
+    seed_dois = list(dict.fromkeys(normalize_doi(e["doi"]) for e in bib if e.get("doi")))
     bib_doi_set = set(seed_dois)
 
     # Parse since year for filtering

@@ -417,18 +417,12 @@ class TestBibliography:
         assert mgr.load_bibliography() == []
 
     def test_load_bibliography_corrupt_json(self, mgr, state_dir):
-        """Returns empty list and logs a warning on corrupt JSON."""
+        """Corrupt JSON raises and the original moves to .bak (never overwritten)."""
         bib_path = state_dir / "bibliography.json"
         bib_path.write_text("{not valid json")
-        from loguru import logger
-        messages = []
-        lid = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
-        try:
-            result = mgr.load_bibliography()
-        finally:
-            logger.remove(lid)
-        assert result == []
-        assert any("corrupt" in m for m in messages)
+        with pytest.raises(ValueError, match="corrupt"):
+            mgr.load_bibliography()
+        assert (state_dir / "bibliography.json.bak").read_text() == "{not valid json"
 
     def test_append_bibliography_new_entry(self, mgr, state_dir):
         """Appending a new entry writes it to bibliography.json."""
