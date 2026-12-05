@@ -180,6 +180,14 @@ class TestSummarize:
         assert isinstance(result, tuple)
         assert len(result) == 3
 
+    def test_the_final_prompt_forbids_labels_and_markdown(self) -> None:
+        from scholarposter.enrichment.summarizer import _PLAIN
+        config = SummarizationConfig(backends=["lemonade"], max_chars=500)
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="ok") as fn:
+            summarize("text", backends=["lemonade"], max_chars=500, prompt="Sum:", config=config)
+        assert fn.call_args.kwargs["prompt"] == "Sum:" + _PLAIN
+        assert "no Markdown" in _PLAIN
+
     def test_returns_none_when_all_backends_fail(self) -> None:
         """When all backends return None, summarize() returns (None, None, None)."""
         config = SummarizationConfig(backends=["agy", "lemonade", "ollama", "extractive"], max_chars=500)
@@ -476,6 +484,20 @@ class TestSummarizeLemonade:
         assert result == "Test summary."
 
     @respx.mock
+    def test_user_message_ends_with_the_prompt(self) -> None:
+        import json
+        import respx as _respx
+        route = _respx.post("http://127.0.0.1:8000/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        )
+        summarize_lemonade("t", model="m", host="http://127.0.0.1:8000",
+                           prompt="p", timeout=10, ctx_size=32768, think_off=True)
+        assert json.loads(route.calls[0].request.content)["messages"] == [
+            {"role": "system", "content": "p"},
+            {"role": "user", "content": "t\n\np"},
+        ]
+
+    @respx.mock
     def test_returns_none_on_500(self) -> None:
         import respx as _respx
         _respx.post("http://127.0.0.1:8000/v1/chat/completions").mock(
@@ -600,6 +622,10 @@ class TestSummarizeOllamaRequest:
         assert result == "A summary."
         assert body["options"] == {"num_ctx": 32768}
         assert body["think"] is False
+
+    def test_prompt_ends_the_request(self) -> None:
+        _, body = self._call(think_off=True)
+        assert body["prompt"] == "p\n\nt\n\np"
 
     def test_no_think_key_when_think_off_is_false(self) -> None:
         _, body = self._call(think_off=False)
@@ -768,8 +794,8 @@ class TestInputCappedToContext:
     """A backend must never get more text than its context window can hold.
 
     Ollama cuts the START of an over-long prompt, which drops the instruction.
-    Budget: ctx - prompt_bytes (ctx * 2 bytes, half of it kept free for the reply),
-    where prompt_bytes is the longest prompt sent. A longer text is split into chunks.
+    Budget: ctx - 2 * prompt_bytes (ctx * 2 bytes, half of it kept free for the reply),
+    where prompt_bytes is the longest prompt sent; every call sends it twice. A longer text is split into chunks.
     """
 
     PROMPT = "Summarize:"
@@ -789,15 +815,16 @@ class TestInputCappedToContext:
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_every_call_fits_ctx_minus_the_longest_prompt(self, backend: str) -> None:
         from scholarposter.enrichment.summarizer import _REDUCE_PROMPT
-        budget = 400 - len(_REDUCE_PROMPT.encode())
+        budget = 400 - 2 * len(_REDUCE_PROMPT.encode())
         sent = self._sent(backend, ctx=400)
         assert len(sent) > 1
         assert max(len(t.encode()) for t in sent) == budget
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_a_longer_user_prompt_sets_the_budget(self, backend: str) -> None:
-        sent = self._sent(backend, ctx=400, prompt="p" * 300)
-        assert max(len(t.encode()) for t in sent) == 400 - 300
+        sent = self._sent(backend, ctx=400, prompt="p" * 100)
+        from scholarposter.enrichment.summarizer import _PLAIN
+        assert max(len(t.encode()) for t in sent) == 400 - 2 * (100 + len(_PLAIN))
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_default_window_keeps_the_whole_input(self, backend: str) -> None:
@@ -1189,6 +1216,10 @@ class TestSummarizeLong:
         assert self._run("z" * 50, _fake_call(calls)) == "sum-z"
         assert calls == [("z" * 50, "Summarize:")]
 
+    def test_chunk_prompt_bounds_the_chunk_summary(self) -> None:
+        from scholarposter.enrichment.summarizer import _CHUNK_PROMPT
+        assert _CHUNK_PROMPT.endswith("at most a quarter of the length of the input.")
+
     def test_map_then_one_final_call(self) -> None:
         from scholarposter.enrichment.summarizer import _CHUNK_PROMPT
         calls: list = []
@@ -1268,7 +1299,7 @@ class TestChunkedSummarize:
         from scholarposter.enrichment.summarizer import _REDUCE_PROMPT
         cfg = SummarizationConfig(backends=backends, max_chars=500)
         cfg.lemonade.model = "m"
-        cfg.lemonade.ctx_size = len(_REDUCE_PROMPT.encode()) + budget
+        cfg.lemonade.ctx_size = 2 * len(_REDUCE_PROMPT.encode()) + budget
         cfg.ollama.num_ctx = cfg.lemonade.ctx_size
         return cfg
 

@@ -26,11 +26,15 @@ _MIN_SENTENCE_CHARS = 40  # Minimum chars to include a sentence in summary
 # One chunk for agy (about 500,000 tokens at the worst case, half of the default model's window)
 # and the input cap of the extractive backend.
 _MAX_CHUNK_BYTES = 1_000_000
-_CHUNK_PROMPT = (
+_DETAIL_PROMPT = (
     "Summarize this part of a document in detail. "
     "Keep every claim, number, method and result."
 )
-_REDUCE_PROMPT = _CHUNK_PROMPT + " Write at most half the length of the input."
+# A bound keeps the joined chunk summaries well under the budget: without it they filled it.
+_CHUNK_PROMPT = _DETAIL_PROMPT + " Write at most a quarter of the length of the input."
+_REDUCE_PROMPT = _DETAIL_PROMPT + " Write at most half the length of the input."
+# Added to the user prompt: LFM3 otherwise opens with a label line and Markdown.
+_PLAIN = " Reply with the summary only: no title, no label, no Markdown."
 _SECTION = re.compile(r"(?m)^(?=#{1,6}\s)")
 _PARAGRAPH = re.compile(r"\n\s*\n")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])")
@@ -73,6 +77,11 @@ def _backend_down(exc: httpx.TransportError) -> BackendDown:
 def _blen(text: str) -> int:
     """Return the length of text in UTF-8 bytes."""
     return len(text.encode("utf-8"))
+
+
+def _with_instruction(text: str, prompt: str) -> str:
+    """Put the instruction after the text: a small model ignores one that only precedes long input."""
+    return f"{text}{_SEPARATOR}{prompt}"
 
 
 def _fit(piece: str, max_bytes: int, levels: tuple[re.Pattern[str], ...]) -> list[str]:
@@ -317,7 +326,8 @@ def summarize_lemonade(
 ) -> Optional[str]:
     """Summarize text via Lemonade's OpenAI-compatible API.
 
-    POSTs to {host}/v1/chat/completions with system/user messages and ctx_size.
+    POSTs to {host}/v1/chat/completions with system/user messages and ctx_size;
+    the prompt is the system message and ends the user message.
     think_off adds enable_thinking:false so a reasoning model returns the summary only.
     Auto-loads a model if none is loaded and model is empty.
     Returns the assistant's response text, or None after a WARNING on failure.
@@ -335,7 +345,7 @@ def summarize_lemonade(
         "model": model,
         "messages": [
             {"role": "system", "content": prompt},
-            {"role": "user", "content": text},
+            {"role": "user", "content": _with_instruction(text, prompt)},
         ],
         "stream": False,
         "ctx_size": ctx_size,
@@ -368,14 +378,14 @@ def summarize_ollama(
 ) -> Optional[str]:
     """Summarize text via the Ollama REST API.
 
-    POSTs to {host}/api/generate with stream=False, options.num_ctx and, when
-    think_off, think=false. A response that still holds "</think>" keeps only
+    POSTs to {host}/api/generate, the prompt before and after the text, with
+    stream=False, options.num_ctx and, when think_off, think=false. A response that still holds "</think>" keeps only
     the text after the last one. Returns None after a WARNING on failure. A
     transport error (connection, timeout) raises BackendDown instead.
     """
     body: dict[str, Any] = {
         "model": model,
-        "prompt": f"{prompt}\n\n{text}",
+        "prompt": f"{prompt}{_SEPARATOR}{_with_instruction(text, prompt)}",
         "stream": False,
         "options": {"num_ctx": num_ctx},
     }
@@ -467,8 +477,9 @@ def summarize(
     Returns (text, backend_name, usage) where text is the summary (or None if all backends fail),
     backend_name is the backend used, and usage is an AgyUsage object (if agy was used).
     """
-    # The longest prompt any call sends takes room out of a local model's context.
-    prompt_bytes = max(_blen(prompt), _blen(_REDUCE_PROMPT))
+    prompt += _PLAIN
+    # The longest prompt any local call sends takes room out of the context twice: before and after the text.
+    prompt_bytes = 2 * max(_blen(prompt), _blen(_REDUCE_PROMPT))
 
     result: Optional[str] = None
     used_backend: Optional[str] = None

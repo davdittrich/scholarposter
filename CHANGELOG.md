@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- Lemonade and Ollama calls repeat the summary instruction after the text. A small model (LFM3-1.7B) ignored it on long papers and returned 885 to 3765 characters instead of one sentence.
+- The summary prompt now ends with "Reply with the summary only: no title, no label, no Markdown." Lemonade summaries opened with a label line such as `**Key Insight (One Sentence):**` and carried Markdown.
+- Chunk summaries are bounded to a quarter of the chunk, so the joined text fits the budget and papers need fewer reduce rounds.
+
 ## 0.2.1 - 2026-12-05
 
 Upgrade notes: [docs/migration.md](docs/migration.md).

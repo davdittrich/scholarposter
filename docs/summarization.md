@@ -130,7 +130,8 @@ max_sentences = 5
 [Lemonade](https://lemonade.ai) provides local LLM inference with an
 OpenAI-compatible API. It is preferred over Ollama because it uses the standard
 `/v1/chat/completions` endpoint with system/user message roles for better
-instruction following.
+instruction following. Both local backends repeat the instruction after the text,
+because a small model ignores one that only precedes long input.
 
 ### Install
 
@@ -232,13 +233,13 @@ be used automatically. Reorder `preferred_models` in config to prioritize it.
 best quality/speed tradeoff on CPU, retaining 90–95% of full-precision quality.
 
 **Context window:** Default `ctx_size = 32768`. Each call gets at most
-`ctx_size - prompt_bytes` bytes of text, where `prompt_bytes` is the longest prompt the
-summarizer sends. That is half of the window at 2 bytes per token (the worst case for
+`ctx_size - 2 * prompt_bytes` bytes of text, where `prompt_bytes` is the longest prompt the
+summarizer sends (it goes before and after the text). That is half of the window at 2 bytes per token (the worst case for
 math-heavy or non-English text), so the reply has room. A text over that budget is
 split into chunks (at Markdown headings, paragraphs and sentence ends); each chunk is
 summarized, and the chunk summaries are joined and summarized again until they fit.
 There is no global size cut. A smaller `ctx_size` saves RAM and means more chunks. If
-`ctx_size` is not larger than the prompt, the backend is skipped for the run.
+`ctx_size` is not larger than twice the prompt, the backend is skipped for the run.
 
 **Load the model with the configured context.** The budget assumes the model runs with
 `ctx_size` tokens. If the loaded model has a smaller window (for example one loaded by
