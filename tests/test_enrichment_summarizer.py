@@ -1118,6 +1118,40 @@ class TestSplit:
     def test_empty_text_has_no_chunks(self) -> None:
         assert self._split("  \n\n ") == []
 
+    def test_fit_pathological_token_linear_time(self) -> None:
+        import time
+
+        def t(n: int) -> float:
+            text = "é" * n
+            best = float("inf")
+            for _ in range(2):
+                start = time.perf_counter()
+                chunks = self._split(text, 1000)
+                best = min(best, time.perf_counter() - start)
+            assert "".join(chunks) == text
+            return best
+
+        assert t(2_000_000) / t(1_000_000) < 3
+
+    def test_cjk_sentence_split(self) -> None:
+        assert self._split("一。二二二二。", 15) == ["一。", "二二二二。"]
+
+
+class TestExtractiveMarkdown:
+    def test_extractive_drops_markdown_markers(self) -> None:
+        text = (
+            "# Results of the study\n\n"
+            "**The first finding shows a strong effect in all the groups.** "
+            "The [second finding](https://example.org/x) shows a weaker effect in the older group.\n\n"
+            "| group | effect |\n| --- | --- |\n| young | strong |\n\n"
+            "__The third finding shows no effect at all in the control group.__ "
+            "The fourth finding closes the study with a clear and long statement."
+        )
+        out = summarize_extractive(text, max_sentences=5, max_chars=2000)
+        assert out
+        assert "#" not in out and "**" not in out and "__" not in out and "|" not in out
+        assert "](" not in out
+
 
 def _fake_call(calls: list, reply=None):
     def call(text: str, prompt: str):
