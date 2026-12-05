@@ -62,14 +62,14 @@ One function owns the method: `_summarize_long(text, call, max_bytes, prompt)`. 
     *   If `max_bytes <= 0`, it is a config error: `summarize()` raises `BackendDown` and the backend is skipped for the run.
     *   `_MAX_STDIN_BYTES` and the global cut in `summarize()` are removed.
 2.  **One chunk.** A text that fits `max_bytes` goes to `call` with the user's `prompt`, as today.
-3.  **Split.** `_split(text, max_bytes)` splits at Markdown headings and merges neighbouring sections up to `max_bytes`. A section over `max_bytes` splits at paragraph breaks, then at sentence ends. A piece over `max_bytes` that has no sentence end (a table, base64 text) is cut with `_head` at the byte limit. Sizes are UTF-8 bytes and include the separators. `_split` terminates for every input. A text without headings splits at paragraphs.
+3.  **Split.** `_split(text, max_bytes)` splits at Markdown headings and merges neighbouring sections up to `max_bytes`. A section over `max_bytes` splits at paragraph breaks, then at sentence ends. A sentence end is `.`, `!` or `?` followed by white space, or `。`, `！` or `？` (no space needed). A piece over `max_bytes` that has no sentence end (a table, base64 text) is cut at the byte limit. The cut encodes the piece once and takes linear time. Sizes are UTF-8 bytes and include the separators. `_split` terminates for every input. A text without headings splits at paragraphs.
 4.  **Map.** Each chunk goes to `call` with `_CHUNK_PROMPT`, an internal constant in `summarizer.py`: summarize this part of a document in detail and keep every claim, number, method and result. Calls run one by one.
 5.  **Reduce.** The chunk summaries join with blank lines.
     *   If the join fits `max_bytes`, one last call with the user's `prompt` gives the final summary.
     *   If it does not fit, a reduce round starts: `_split` splits the join, each part goes to `call` with `_CHUNK_PROMPT` plus "at most half the length of the input", and the new summaries join. Rounds repeat until the join fits.
     *   A round whose join is not strictly shorter than the previous join stops the loop and fails the backend. Otherwise the loop could not end.
 6.  **Failure.** If any call returns `None`, `_summarize_long` returns `None`. The backend gives no summary for this link and the chain continues. The next backend starts at chunk 1; no partial summary is reused.
-7.  **`extractive`.** It gets the text cut to `_MAX_CHUNK_BYTES` with `_head`, so `sumy` never parses more than 1 MB. This is a limit for the last-resort backend only. For web pages it now sees Markdown markers (`#`, `**`, `|`); this is accepted.
+7.  **`extractive`.** It gets the text cut to `_MAX_CHUNK_BYTES` with `_head`, so `sumy` never parses more than 1 MB. This is a limit for the last-resort backend only. `summarize_extractive` first strips Markdown: heading markers, `**` and `__`, links to their text, and table rows. `sumy` never sees these markers.
 
 ### `agy` call
 

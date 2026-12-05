@@ -33,7 +33,13 @@ _CHUNK_PROMPT = (
 _REDUCE_PROMPT = _CHUNK_PROMPT + " Write at most half the length of the input."
 _SECTION = re.compile(r"(?m)^(?=#{1,6}\s)")
 _PARAGRAPH = re.compile(r"\n\s*\n")
-_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])")
+_MARKDOWN = (  # table rows, heading markers, bold markers, links to their text
+    (re.compile(r"(?m)^[ \t]*\|.*\n?"), ""),
+    (re.compile(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+"), ""),
+    (re.compile(r"\*\*|__"), ""),
+    (re.compile(r"\[([^\]]*)\]\([^)]*\)"), r"\1"),
+)
 _SEPARATOR = "\n\n"
 
 
@@ -78,11 +84,18 @@ def _fit(piece: str, max_bytes: int, levels: tuple[re.Pattern[str], ...]) -> lis
         return [piece]
     if levels:
         return [a for part in levels[0].split(piece) for a in _fit(part, max_bytes, levels[1:])]
-    parts = []
-    while piece:
-        part = _head(piece, max_bytes) or piece[0]  # a character wider than the limit still goes out
-        parts.append(part)
-        piece = piece[len(part):]
+    data = piece.encode("utf-8")  # encode once: the cut is linear in len(data)
+    parts, i = [], 0
+    while i < len(data):
+        j = min(i + max(max_bytes, 0), len(data))
+        while i < j < len(data) and data[j] & 0xC0 == 0x80:  # back off to a character start
+            j -= 1
+        if j == i:  # a character wider than the limit still goes out
+            j = i + 1
+            while j < len(data) and data[j] & 0xC0 == 0x80:
+                j += 1
+        parts.append(data[i:j].decode("utf-8"))
+        i = j
     return parts
 
 
@@ -392,6 +405,8 @@ def summarize_extractive(
 
     Returns empty string for text with fewer than _MIN_SENTENCES sentences.
     """
+    for pattern, repl in _MARKDOWN:
+        text = pattern.sub(repl, text)
     try:
         parser = PlaintextParser.from_string(text, Tokenizer(_LANGUAGE))
     except LookupError:  # nltk punkt_tab data missing (install.sh downloads it)
