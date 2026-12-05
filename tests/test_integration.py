@@ -52,7 +52,7 @@ class TestIntegration:
             mock_mastodon = MagicMock()
             mock_mastodon.me.return_value = {"id": "123"}
             mock_coll = MagicMock()
-            mock_coll.fetch_oldest_unprocessed.return_value = sample_post
+            mock_coll.fetch_unprocessed.return_value = [sample_post]
             mock_coll_cls.return_value = mock_coll
 
             mock_state = MagicMock()
@@ -74,7 +74,7 @@ class TestIntegration:
             mock_mastodon = MagicMock()
             mock_mastodon.me.return_value = {"id": "123"}
             mock_coll = MagicMock()
-            mock_coll.fetch_oldest_unprocessed.return_value = None
+            mock_coll.fetch_unprocessed.return_value = []
             mock_coll_cls.return_value = mock_coll
 
             mock_state = MagicMock()
@@ -97,7 +97,7 @@ class TestIntegration:
             mock_mastodon = MagicMock()
             mock_mastodon.me.return_value = {"id": "123"}
             mock_coll = MagicMock()
-            mock_coll.fetch_oldest_unprocessed.return_value = sample_post
+            mock_coll.fetch_unprocessed.return_value = [sample_post]
             mock_coll_cls.return_value = mock_coll
 
             mock_state = MagicMock()
@@ -129,7 +129,7 @@ class TestIntegration:
             mock_mastodon = MagicMock()
             mock_mastodon.me.return_value = {"id": "123"}
             mock_coll = MagicMock()
-            mock_coll.fetch_oldest_unprocessed.return_value = filtered_post
+            mock_coll.fetch_unprocessed.return_value = [filtered_post]
             mock_coll_cls.return_value = mock_coll
 
             mock_state = MagicMock()

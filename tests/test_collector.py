@@ -105,29 +105,27 @@ class TestCleanDisplayName:
         assert "Smith" in result
 
 
-class TestFetchOldestUnprocessed:
-    def test_returns_none_on_empty_timeline(self):
+class TestFetchUnprocessed:
+    def test_returns_empty_list_on_empty_timeline(self):
         mock_client = MagicMock()
         mock_client.account_statuses.return_value = []
         collector = MastodonCollector(mock_client)
-        result = collector.fetch_oldest_unprocessed(user_id="123", since_id=None)
-        assert result is None
+        assert collector.fetch_unprocessed(user_id="123", since_id=None) == []
 
-    def test_returns_oldest_toot(self, sample_toot):
+    def test_returns_page_oldest_first(self, sample_toot):
         newer = dict(sample_toot, id="999999999999999999")
         mock_client = MagicMock()
         mock_client.account_statuses.return_value = [newer, sample_toot]
         collector = MastodonCollector(mock_client)
-        result = collector.fetch_oldest_unprocessed(user_id="123", since_id=None)
-        assert result is not None
-        assert result.source_id == sample_toot["id"]
+        result = collector.fetch_unprocessed(user_id="123", since_id=None)
+        assert [p.source_id for p in result] == [sample_toot["id"], newer["id"]]
+        mock_client.account_statuses.assert_called_once()
 
     def test_reblog_unwrapped_with_attribution(self, sample_reblog):
         mock_client = MagicMock()
         mock_client.account_statuses.return_value = [sample_reblog]
         collector = MastodonCollector(mock_client)
-        result = collector.fetch_oldest_unprocessed(user_id="123", since_id=None)
-        assert result is not None
+        (result,) = collector.fetch_unprocessed(user_id="123", since_id=None)
         assert result.is_reblog is True
         assert result.original_author is not None
         assert "via" in result.text.lower() or result.original_author
@@ -272,7 +270,7 @@ class TestTootToUnifiedPostReplyFields:
         mock_client = MagicMock()
         mock_client.account_statuses.return_value = []
         collector = MastodonCollector(mock_client)
-        collector.fetch_oldest_unprocessed(user_id="123", since_id=None)
+        collector.fetch_unprocessed(user_id="123", since_id=None)
         call_kwargs = mock_client.account_statuses.call_args.kwargs
         assert "exclude_replies" not in call_kwargs
 

@@ -10,7 +10,7 @@ All commands accept `--config PATH` (default: `config.toml`). The `run`, `status
 
 ### `run`
 
-Cross-post the oldest unprocessed Mastodon toot to configured platforms.
+Cross-post the oldest unprocessed Mastodon toot that passes the filters to configured platforms.
 
 ```bash
 scholarposter run [--platform bluesky|linkedin|all] [--dry-run]
@@ -22,12 +22,13 @@ scholarposter run [--platform bluesky|linkedin|all] [--dry-run]
 | `--dry-run` | off | Simulate without posting or advancing state |
 
 Behavior:
-- Fetches the oldest toot newer than the last-processed ID per platform
-- Evaluates filters before enrichment (fail fast)
+- Fetches one page (up to 50) of toots newer than the last-processed ID per platform, oldest first
+- Evaluates filters before enrichment (fail fast); skips filtered toots and posts the first one that passes, so a backlog of filtered toots clears in one run
 - Enriches: resolve URLs, extract DOI/metadata, summarize
 - Posts with media, link cards, and threaded text
 - On success: saves metadata to `bibliography.json` for DOI-enriched posts
 - On failure: sends notification, records error in state
+- The last-processed ID moves only forward and only after a real outcome: a post (success or failure), or a page where every toot is filtered. A skipped result (missing credentials, Bluesky login failure, expired LinkedIn token) records the error but leaves the ID, so the next run tries the same toot again. `--dry-run` never writes state.
 - Retries transient errors (HTTP 429/5xx) up to 2 times with backoff
 - If a multi-chunk Bluesky thread fails mid-way, scholarposter deletes already-posted chunks before returning the failure. The post is marked failed in state and retried on the next run.
 - Appends ⚗️ to Bluesky posts when room permits (omitted if the final chunk fills the 300-grapheme limit), hyperlinked to the scholarposter GitHub repository.
@@ -47,7 +48,7 @@ scholarposter retry --platform bluesky --toot-id 123456789 [--dry-run]
 | `--toot-id` | yes | Mastodon toot ID to retry |
 | `--dry-run` | no | Simulate without posting |
 
-Fetches the toot by ID (bypasses timeline pagination), re-enriches, and posts.
+Fetches the toot by ID (bypasses timeline pagination), re-enriches, and posts. Retry never lowers the last-processed ID: retrying an older toot leaves it unchanged, and a toot newer than the stored ID moves it forward. Retry writes the audit record and the bibliography entry like `run`; `--dry-run` writes no state.
 
 ### `sync-engagement`
 
