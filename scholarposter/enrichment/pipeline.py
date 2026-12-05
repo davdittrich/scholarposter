@@ -226,11 +226,10 @@ class EnrichmentPipeline:
         if data is None:
             logger.warning(f"HTML fetch skipped for {url}: error, wrong type, over cap or too slow")
             return link
-        html = data.decode("utf-8", errors="replace")
 
         updates: dict = {}
         try:
-            og = extract_og_tags(html)
+            og = extract_og_tags(data)
             if og.get("title"):
                 updates["title"] = og["title"]
             if og.get("description"):
@@ -248,7 +247,7 @@ class EnrichmentPipeline:
             logger.warning(f"OG extraction failed: {e}")
 
         try:
-            body = extract_body_text(html)
+            body = extract_body_text(data)
             if body:
                 updates["body_text"] = body
         except Exception as e:

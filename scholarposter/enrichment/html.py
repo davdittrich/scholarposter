@@ -7,8 +7,8 @@ import trafilatura
 from bs4 import BeautifulSoup
 
 
-def extract_og_tags(html_str: str) -> dict:
-    """Extract Open Graph metadata from an HTML string.
+def extract_og_tags(html_str: str | bytes) -> dict:
+    """Extract Open Graph metadata from an HTML string or bytes (bytes keep the declared charset).
 
     Falls back to <title> tag for title, first <p> text for description
     when OG tags are absent.
@@ -40,7 +40,7 @@ def extract_og_tags(html_str: str) -> dict:
     return {"title": title, "description": description, "image": image}
 
 
-def extract_body_text(html_str: str) -> Optional[str]:
+def extract_body_text(html_str: str | bytes) -> Optional[str]:
     """Extract body text from an HTML string using trafilatura.
 
     Returns the extracted text as Markdown (headings keep their # markers, so the

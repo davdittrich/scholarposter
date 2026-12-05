@@ -101,3 +101,20 @@ class TestExtractBodyText:
     def test_returns_none_for_blank_page(self) -> None:
         result = extract_body_text("<!DOCTYPE html><html><head><title>X</title></head><body>   </body></html>")
         assert result is None
+
+
+class TestDeclaredCharset:
+    """The page is handed over as bytes, so the declared charset decides the text."""
+
+    _PAGE = (
+        '<html><head><meta charset="iso-8859-1"><meta property="og:title" content="Caf\xe9 \xfcber">'
+        "</head><body><article><p>"
+        + "Das Caf\xe9 ist sch\xf6n und die Z\xfcrcher Studie zeigt klare Ergebnisse. " * 12
+        + "</p></article></body></html>"
+    ).encode("iso-8859-1")
+
+    def test_og_title_keeps_latin1_text(self):
+        assert extract_og_tags(self._PAGE)["title"] == "Caf\xe9 \xfcber"
+
+    def test_body_keeps_latin1_text(self):
+        assert "Z\xfcrcher" in extract_body_text(self._PAGE)

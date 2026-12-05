@@ -341,6 +341,20 @@ class TestInputCaps:
         assert len(mock_body.call_args.args[0]) == 6_000_000
         assert not any("skipped" in c.args[0] for c in mock_logger.warning.call_args_list)
 
+    def test_page_reaches_parsers_as_bytes_so_declared_charset_applies(self, config, state):
+        pipeline = EnrichmentPipeline(config=config, cache=state)
+        with (
+            patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
+            patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
+            patch("scholarposter.enrichment.pipeline._fetch", return_value="Caf\xe9".encode("latin-1")),
+            patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}) as mock_og,
+            patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None) as mock_body,
+            patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
+        ):
+            pipeline.enrich(make_post(urls=["https://example.com/paper"]))
+        assert mock_og.call_args.args[0] == "Caf\xe9".encode("latin-1")
+        assert mock_body.call_args.args[0] == "Caf\xe9".encode("latin-1")
+
     def test_enrich_pdf_passes_caps_and_no_max_pages(self, config, state):
         mock_dl, mock_text = self._run_pdf(config, state)
         mock_dl.assert_called_once_with(self._PDF_URL, timeout=30, max_bytes=500_000_000,
