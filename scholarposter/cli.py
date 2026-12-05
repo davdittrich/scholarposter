@@ -451,9 +451,8 @@ def _check_linkedin_token_expiry(state_mgr: StateManager, env_path: Path) -> Non
     expires_str = os.environ.get("LINKEDIN_TOKEN_EXPIRES_AT")
     if not expires_str:
         return
-    try:
-        expires = datetime.fromisoformat(expires_str)
-    except ValueError:
+    expires = parse_utc(expires_str)
+    if expires is None:
         return
     days_left = (expires - datetime.now(timezone.utc)).days
     if days_left > 7:
@@ -554,13 +553,11 @@ def status(
             expires_at = os.environ.get("LINKEDIN_TOKEN_EXPIRES_AT")
             extra = ""
             if expires_at:
-                try:
-                    days = (datetime.fromisoformat(expires_at) - datetime.now(timezone.utc)).days
+                if (expires := parse_utc(expires_at)) is not None:
+                    days = (expires - datetime.now(timezone.utc)).days
                     extra = f", token_expires_in={days}d"
                     if days <= 7:
                         extra += " (WARNING: expiring soon)"
-                except ValueError:
-                    pass
 
         else:
             extra = ""
@@ -1004,7 +1001,7 @@ def discover(
     import json as json_mod
 
     from scholarposter.discovery.graph import cited_by as _cited_by, cites as _cites, co_cited as _co_cited
-    from scholarposter.enrichment.doi import normalize_doi
+    from scholarposter.doi_norm import normalize_doi
 
     state_mgr, cfg = _load_config_and_state(config)
     email = cfg.enrichment.crossref.etiquette_email if cfg else ""

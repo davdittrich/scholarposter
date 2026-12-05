@@ -9,6 +9,7 @@ from typing import Any, Optional
 from bs4 import BeautifulSoup
 
 from scholarposter.models import MediaAttachment, UnifiedPost
+from scholarposter.state import parse_utc
 
 _URL_RE = re.compile(r'https?://[^\s<>"\']+')
 _EMOJI_RE = re.compile(r':[A-Za-z0-9_]+:')
@@ -136,9 +137,9 @@ class MastodonCollector:
         if isinstance(created_raw, datetime):
             created_at = created_raw
         elif isinstance(created_raw, str):
-            created_at = datetime.fromisoformat(
-                created_raw.replace("Z", "+00:00")
-            )
+            created_at = parse_utc(created_raw)
+            if created_at is None:
+                raise ValueError(f"invalid toot created_at: {created_raw!r}")
         else:
             created_at = datetime.now(timezone.utc)
 

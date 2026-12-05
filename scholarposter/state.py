@@ -8,12 +8,15 @@ import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta, date
 from pathlib import Path
-from typing import Any, Generator, Optional
+from typing import TYPE_CHECKING, Any, Generator, Optional
 
 from loguru import logger
 
-from scholarposter.enrichment.doi import normalize_doi
+from scholarposter.doi_norm import normalize_doi
 from scholarposter.models import BibliographyEntry, PlatformState
+
+if TYPE_CHECKING:
+    from scholarposter.config import ScholarposterConfig
 
 
 def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
@@ -42,6 +45,12 @@ def parse_utc(s: Any) -> Optional[datetime]:
     except (TypeError, ValueError):
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def prune_expired(cache: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Keep the entries whose `expires_at` is readable and later than `now`; drop the rest."""
+    return {k: v for k, v in cache.items()
+            if isinstance(v, dict) and (exp := parse_utc(v.get("expires_at"))) is not None and exp > now}
 
 
 def read_records(path: Path) -> list[dict | str]:
@@ -83,7 +92,7 @@ class StateManager:
         self._audit_retention_days = audit_retention_days
 
     @classmethod
-    def from_config(cls, cfg: Any, config_dir: Path) -> "StateManager":
+    def from_config(cls, cfg: ScholarposterConfig, config_dir: Path) -> "StateManager":
         """The one constructor every command uses: same paths and options for the same config."""
         a = cfg.audit
         return cls(
@@ -173,9 +182,7 @@ class StateManager:
 
     def _prune_cache(self) -> dict[str, Any]:
         cache = self._load_cache()
-        now = datetime.now(timezone.utc)
-        pruned = {k: v for k, v in cache.items()
-                  if isinstance(v, dict) and (exp := parse_utc(v.get("expires_at"))) is not None and exp > now}
+        pruned = prune_expired(cache, datetime.now(timezone.utc))
         if len(pruned) < len(cache):
             self._save_cache(pruned)
         return pruned
