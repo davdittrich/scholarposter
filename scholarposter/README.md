@@ -30,7 +30,7 @@ Invariants:
 Side effects:
 - File I/O under the config directory (`.env`, state, cache, bibliography, audit, lock) [state.py] [env_writer.py] [cli.py].
 - `run` calls `prune_audit()` at startup (deletes old audit records) and writes the loguru file `logging.file` (default `scholarposter.log`) except under `--dry-run` [cli.py:run] [config.py:LoggingConfig].
-- `sync-engagement` takes the run lock `scholarposter.lock` [cli.py:sync_engagement_cmd]. `discover` writes `discovery_cache.json` next to the config when `cache_ttl_hours > 0` [cli.py:discover]. `config-update` rewrites `config.toml` atomically via `_atomic_write_text` [cli.py:config_update_cmd].
+- `sync-engagement` takes the run lock `scholarposter.lock` [cli.py:sync_engagement_cmd]. `discover` writes `discovery_cache.json` next to the config when `cache_ttl_hours > 0` [cli.py:discover]. `config-update` rewrites `config.toml` atomically via `atomic_write` [state.py:atomic_write, cli.py:config_update_cmd].
 - `run` sends a LinkedIn token-expiry notification and records `refresh_warning_last_sent` [cli.py:_check_linkedin_token_expiry].
 - `summarize_via_agy` adds `--model` when a model is set [agy_client.py].
 - Mastodon API reads through the injected client [collector.py:MastodonCollector].

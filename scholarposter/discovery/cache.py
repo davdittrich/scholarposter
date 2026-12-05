@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from loguru import logger
 
-from scholarposter.state import parse_utc
+from scholarposter.state import atomic_write, parse_utc
 
 
 class DiscoveryCache:
@@ -63,7 +63,6 @@ class DiscoveryCache:
 
     def _update(self, key: str, entry: dict[str, Any]) -> None:
         """Read-modify-write under the lock; atomic temp file, 0o600."""
-        tmp_path = self._path.with_suffix(".json.tmp")
         lock_path = self._path.with_suffix(".json.lock")
         lock_fd: Optional[int] = None
 
@@ -85,25 +84,9 @@ class DiscoveryCache:
         try:
             data = self._prune(self._read())
             data[key] = entry
-            content = json.dumps(data, indent=2, default=str).encode("utf-8")
-            fd = os.open(
-                str(tmp_path),
-                os.O_CREAT | os.O_WRONLY | os.O_TRUNC,
-                0o600,
-            )
-            try:
-                os.write(fd, content)
-            finally:
-                os.close(fd)
-            os.replace(str(tmp_path), str(self._path))
-            # Set permissions on the final file (os.replace may inherit tmp perms)
-            os.chmod(str(self._path), 0o600)
+            atomic_write(self._path, json.dumps(data, indent=2, default=str).encode("utf-8"))
         except OSError as e:
             logger.warning(f"DiscoveryCache: write failed: {e}")
-            try:
-                os.unlink(str(tmp_path))
-            except OSError:
-                pass
         finally:
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)

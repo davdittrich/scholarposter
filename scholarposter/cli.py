@@ -31,7 +31,7 @@ from scholarposter.notifications.ntfy import NtfyNotifier
 from scholarposter.auth.cli import auth_app
 from scholarposter.discovery.digest import format_table, send_digest
 from scholarposter.discovery.ranking import rank
-from scholarposter.state import StateManager, parse_utc, read_records
+from scholarposter.state import StateManager, atomic_write, parse_utc, read_records
 
 app = typer.Typer(help="Mastodon cross-poster for academics.")
 app.add_typer(auth_app, name="auth")
@@ -831,15 +831,6 @@ def _build_append_block(
     return "\n".join(lines)
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    """Write content atomically via a .tmp file + rename."""
-    tmp = path.parent / (path.name + ".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(content)
-    os.rename(tmp, path)
-
-
 @app.command(name="config-update")
 def config_update_cmd(
     config: Path = typer.Option(Path("config.toml"), "--config"),
@@ -885,7 +876,7 @@ def config_update_cmd(
             typer.echo(block)
         return
 
-    _atomic_write_text(config, new_content)
+    atomic_write(config, new_content.encode("utf-8"))
     key_count = sum(
         1 for line in block.splitlines()
         if line.startswith("# ") and " = " in line

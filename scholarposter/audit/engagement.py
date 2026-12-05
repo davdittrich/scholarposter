@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Any
 from urllib.parse import urlparse
 
-from scholarposter.state import parse_utc, read_records
+from scholarposter.state import atomic_write, parse_utc, read_records
 
 RESYNC_WINDOW = timedelta(days=7)  # a post younger than this is re-synced every run
 API_PAUSE_S = 0.2  # fixed pause between Bluesky calls
@@ -86,33 +85,8 @@ def _fetch_reposts(at_uri: str, client: Any) -> int:
 
 
 def _write_records_atomically(audit_path: Path, records: list[dict | str]) -> None:
-    """Write records to a temp file then rename over audit_path.
-
-    Verifies record count before rename.  Raises RuntimeError and deletes
-    the temp file if the written count does not match.
-    """
-    tmp_path = audit_path.with_suffix(".jsonl.tmp")
-    content = "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records).encode("utf-8")
-    fd = os.open(str(tmp_path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, content)
-    finally:
-        os.close(fd)
-
-    # Verify count
-    with open(tmp_path) as f:
-        written_count = sum(1 for line in f if line.strip())
-
-    if written_count != len(records):
-        try:
-            os.unlink(str(tmp_path))
-        except OSError:
-            pass
-        raise RuntimeError(
-            f"record count mismatch: expected {len(records)}, got {written_count}"
-        )
-
-    os.replace(str(tmp_path), str(audit_path))
+    """Write records to audit_path atomically (state.atomic_write)."""
+    atomic_write(audit_path, "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records).encode("utf-8"))
 
 
 def sync_engagement(
