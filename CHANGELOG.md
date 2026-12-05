@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-05
+
+Upgrade notes: [docs/migration.md](docs/migration.md).
+
 ### Fixed
 
 - Lemonade and Ollama calls repeat the summary instruction after the text. A small model (LFM3-1.7B) ignored it on long papers and returned 885 to 3765 characters instead of one sentence.
