@@ -27,6 +27,40 @@ def test_hard_error_exit_2_no_secret_in_output(tmp_path):
     assert secret not in result.output
 
 
+def test_value_error_exits_2_short_no_secret(tmp_path):
+    """A ValueError (e.g. resp.json()) must not leave a traceback or its text."""
+    (tmp_path / ".env").write_text("LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET=csecret")
+    config = tmp_path / "config.toml"
+    config.write_text("")
+
+    with (
+        patch("scholarposter.auth.cli.is_headless", return_value=True),
+        patch("scholarposter.auth.cli.wait_for_callback_headless", return_value="c"),
+        patch("scholarposter.auth.cli.exchange_code", side_effect=ValueError("body has SECRET-TOKEN")),
+    ):
+        result = runner.invoke(auth_app, ["linkedin", "--config", str(config)])
+
+    assert result.exit_code == 2, repr(result.exception)
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "SECRET-TOKEN" not in result.output
+    assert "Error:" in result.output
+
+
+def test_typer_exit_keeps_its_own_code(tmp_path):
+    import typer
+    (tmp_path / ".env").write_text("LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET=csecret")
+    config = tmp_path / "config.toml"
+    config.write_text("")
+
+    with (
+        patch("scholarposter.auth.cli.is_headless", return_value=True),
+        patch("scholarposter.auth.cli.wait_for_callback_headless", side_effect=typer.Exit(code=7)),
+    ):
+        result = runner.invoke(auth_app, ["linkedin", "--config", str(config)])
+
+    assert result.exit_code == 7
+
+
 def test_missing_config_keeps_tokens_and_exits_2(tmp_path):
     """load_config runs after the token write: a missing config must not lose the token or raise."""
     (tmp_path / ".env").write_text("LINKEDIN_CLIENT_ID=cid\nLINKEDIN_CLIENT_SECRET=csecret\n")

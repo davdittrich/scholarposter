@@ -931,11 +931,11 @@ class TestDiscoveryTotality:
         with pytest.raises(ValidationError):
             DiscoveryRankingConfig(recency_half_life_years=0)
 
-    def test_limit_out_of_range_rejected(self):
+    def test_limit_below_one_rejected_above_100_clamped(self):
         from pydantic import ValidationError
-        for bad in (0, 101):
-            with pytest.raises(ValidationError):
-                DiscoveryConfig(limit=bad)
+        with pytest.raises(ValidationError):
+            DiscoveryConfig(limit=0)
+        assert DiscoveryConfig(limit=101).limit == 100
 
     @respx.mock
     def test_sixty_ids_batched(self):

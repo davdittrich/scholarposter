@@ -146,7 +146,7 @@ retention_days = 365
 [discovery]
 enabled = false
 modes = ["cited-by", "cites"]
-limit = 20
+limit = 20  # 1-100; a larger value is used as 100 (with a warning)
 digest_email = ""
 digest_auto = false
 cache_ttl_hours = 24
