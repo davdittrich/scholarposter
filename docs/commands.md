@@ -29,7 +29,8 @@ Behavior:
 - On success: saves metadata to `bibliography.json` for DOI-enriched posts
 - On failure: sends notification, records error in state
 - The last-processed ID moves only forward and only after a real outcome: a post (success or failure), or a page where every toot is filtered. A skipped result (missing credentials, Bluesky login failure, expired LinkedIn token) records the error but leaves the ID, so the next run tries the same toot again. `--dry-run` never writes state.
-- Retries transient errors (HTTP 429/5xx) up to 2 times with backoff
+- Retries transient errors up to 2 times with backoff (1 s, 2 s); `run` and `retry` share one loop. LinkedIn retries only HTTP 429 and connection failures, never a 5xx or a read timeout, because the post may already exist.
+- A LinkedIn HTTP 401 is a skipped result that sets `auth_status` to `auth_expired` in state (shown by `status`); later runs skip LinkedIn until you re-run `scholarposter auth linkedin`.
 - If a multi-chunk Bluesky thread fails mid-way, scholarposter deletes already-posted chunks before returning the failure. The post is marked failed in state and retried on the next run.
 - Appends ⚗️ to Bluesky posts when room permits (omitted if the final chunk fills the 300-grapheme limit), hyperlinked to the scholarposter GitHub repository.
 

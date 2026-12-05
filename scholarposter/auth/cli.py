@@ -104,8 +104,13 @@ def linkedin(
             "LINKEDIN_TOKEN_EXPIRES_AT": _expiry_iso(tokens["expires_in"]),
         })
 
-        # FR-61: reset auth state on successful re-auth
-        state_mgr = StateManager.from_config(load_config(config), config.parent.resolve())
+        # FR-61: reset auth state on successful re-auth (the token is already saved above)
+        try:
+            cfg = load_config(config)
+        except Exception as e:
+            typer.echo(f"Error: credentials saved to .env, but config could not be loaded: {_short(e)}", err=True)
+            raise typer.Exit(code=2)
+        state_mgr = StateManager.from_config(cfg, config.parent.resolve())
         with state_mgr.lock():
             state_mgr.update_platform_state("linkedin", PlatformState(
                 auth_status="normal",

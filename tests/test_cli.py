@@ -1338,3 +1338,35 @@ class TestWatermarkMovesOnlyOnRealOutcome:
         assert result.exit_code == 0, result.output
         assert st["last_toot_id"] == 2
         assert any("bibliography" in m.lower() for m in messages)
+
+
+class TestLinkedInAuthExpiredAndRetry:
+    def test_run_records_auth_expired_on_401(self, tmp_path):
+        _write_state(tmp_path, 5)
+        expired = PostResult(
+            platform="bluesky", status=PostStatus.SKIPPED, error="HTTP 401", auth_expired=True,
+        )
+        result, st, _ = _invoke(tmp_path, ["run"], [_raw_toot(6)], expired)
+        assert result.exit_code == 0, result.output
+        assert st["auth_status"] == "auth_expired"
+        assert st["last_toot_id"] == 5
+
+    @pytest.mark.parametrize("args", [["run"], ["retry", "--platform", "bluesky", "--toot-id", "6"]])
+    def test_run_and_retry_share_one_retry_loop(self, tmp_path, args):
+        """One owner: 429/connect results (retryable) get 2 retries with 1s, 2s backoff in both commands."""
+        from scholarposter.cli import _dispatch_with_retry  # noqa: F401 (the one owner must exist)
+        _write_state(tmp_path, 5)
+        transient = PostResult(platform="bluesky", status=PostStatus.FAILED, error="HTTP 429", retryable=True)
+        with patch("scholarposter.cli.time.sleep") as sleep:
+            _, _, mock_dispatch = _invoke(tmp_path, args, [_raw_toot(6)], transient)
+        assert mock_dispatch.call_count == 3
+        assert [c.args[0] for c in sleep.call_args_list] == [1, 2]
+
+    def test_non_retryable_result_dispatches_once(self, tmp_path):
+        from scholarposter.cli import _dispatch_with_retry  # noqa: F401
+        _write_state(tmp_path, 5)
+        failed = PostResult(platform="bluesky", status=PostStatus.FAILED, error="HTTP 503")
+        with patch("scholarposter.cli.time.sleep") as sleep:
+            _, _, mock_dispatch = _invoke(tmp_path, ["run"], [_raw_toot(6)], failed)
+        assert mock_dispatch.call_count == 1
+        sleep.assert_not_called()
