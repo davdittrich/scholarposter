@@ -8,6 +8,9 @@ from typing import Optional
 import httpx
 from PIL import Image
 
+_MAX_IMAGE_PIXELS = 50_000_000
+_MAX_REDIRECTS = 5
+
 
 def resize_image(
     img_bytes: bytes,
@@ -21,8 +24,12 @@ def resize_image(
 
     Raises on invalid image bytes (re-raises PIL exception).
     """
-    # Pillow's default MAX_IMAGE_PIXELS makes open() raise on a decompression bomb.
     img = Image.open(io.BytesIO(img_bytes))
+    # open() reads the header only. Pillow's own limit warns near 89M pixels, so cap here, per call.
+    if img.width * img.height > _MAX_IMAGE_PIXELS:
+        raise Image.DecompressionBombError(
+            f"image has {img.width * img.height} pixels, limit {_MAX_IMAGE_PIXELS}"
+        )
 
     # JPEG decodes at a reduced scale; other formats ignore draft().
     img.draft("RGB", max_dims)
@@ -59,11 +66,14 @@ def _fetch(url: str, max_bytes: int, timeout: float, accept: Optional[tuple[str,
     A miss is an HTTP error status, a Content-Type that does not start with
     one of `accept` (None skips the check), a body over max_bytes (declared
     or counted), or a total time over `timeout` seconds. httpx applies
-    `timeout` to each read, so the deadline is checked here between chunks.
+    `timeout` to each connect and read, so the deadline is checked here
+    between chunks only.
     """
     deadline = time.monotonic() + timeout
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+        # shortcut: connect and headers are bound per hop, not in total: <= (_MAX_REDIRECTS + 1) * timeout.
+        # Upgrade to a per-hop remaining-time timeout if that bound is too loose.
+        with httpx.Client(timeout=timeout, follow_redirects=True, max_redirects=_MAX_REDIRECTS) as client:
             with client.stream("GET", url) as resp:
                 resp.raise_for_status()
                 if accept is not None:
