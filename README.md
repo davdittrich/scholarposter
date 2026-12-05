@@ -389,6 +389,7 @@ scholarposter/
 | No posts, no errors | All toots processed | `scholarposter status` to check |
 | `HTTP 401` on LinkedIn | Token expired (60-day TTL) | Re-run OAuth; see [docs/auth-linkedin.md](docs/auth-linkedin.md) |
 | Summarization falls back to extractive | LLM backends unreachable | Check PATH; verify Lemonade/Ollama running; see [docs/summarization.md](docs/summarization.md) |
+| `Summarizer: lemonade failed: ReadTimeout` on long papers | A reasoning model spends the call time on thinking tokens, or the model is slow | Keep `think_off = true` (the default) or raise `timeout_seconds` in `[enrichment.summarization.lemonade]`; see [docs/summarization.md](docs/summarization.md) |
 | Images downsampled | Source larger than `max_image_size_kb` | Expected: Bluesky enforces a ~976 KB blob limit |
 | `ModuleNotFoundError` | Wrong Python binary | Use full path: `.venv/bin/scholarposter` |
 | `Config not found` | Missing config.toml | Run `install.sh`, or copy `scholarposter/data/config.example.toml` to `config.toml` |

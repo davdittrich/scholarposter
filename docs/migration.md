@@ -93,6 +93,8 @@ Read this list once. Each item names the doc that owns the details.
 
 - `[enrichment.summarization.agy] timeout_seconds` applies to each `agy` call, not to a whole summary.
 - The summarizer reads the whole document. It splits long text into chunks, summarizes each chunk, and reduces the results. The 50,000-byte input cut and the 20-page PDF limit are gone. The HTML download cap is 50 MB and the PDF cap is 500 MB. The `extractive` backend reads at most 1 MB. See [summarization.md](summarization.md).
+- Lemonade requests now send `enable_thinking: false` (new setting `think_off`, default `true`), so a reasoning model skips its thinking tokens. A model that rejects the field makes the call fail with a WARNING: set `think_off = false` in `[enrichment.summarization.lemonade]`. `scholarposter config-update` adds the key to an old config.
+- A timeout in a multi-chunk run logs one WARNING (`Summarizer: <backend> failed: ReadTimeout`) before the next backend runs. Before, it logged nothing.
 
 **Filters**
 
