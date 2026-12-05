@@ -73,27 +73,21 @@ class MastodonCollector:
     def __init__(self, mastodon_client: Any):
         self._client = mastodon_client
 
-    def fetch_oldest_unprocessed(
+    def fetch_unprocessed(
         self, user_id: str, since_id: Optional[int]
-    ) -> Optional[UnifiedPost]:
-        """Fetch the oldest unprocessed toot for the given user.
+    ) -> list[UnifiedPost]:
+        """Fetch one page (limit=50) of unprocessed toots for the given user, oldest first.
 
-        Returns None if the timeline is empty or all toots are already processed.
-
-        Note: Uses limit=50. If backlog exceeds 50, only the 50 newest are fetched.
-        Run frequently to prevent backlog buildup.
+        Returns [] if the timeline is empty or all toots are already processed.
+        Run frequently: a backlog larger than one page takes several runs.
         """
         kwargs: dict[str, Any] = {"limit": 50}
         if since_id is not None:
             kwargs["min_id"] = since_id
 
         toots = self._client.account_statuses(user_id, **kwargs)
-        if not toots:
-            return None
-
-        # Return the oldest (last item in the list — Mastodon returns newest first)
-        oldest = toots[-1]
-        return self.toot_to_unified_post(oldest)
+        # Mastodon returns newest first
+        return [self.toot_to_unified_post(t) for t in reversed(toots or [])]
 
     def toot_to_unified_post(self, toot: dict[str, Any]) -> UnifiedPost:
         """Convert a raw Mastodon toot dict to a UnifiedPost."""

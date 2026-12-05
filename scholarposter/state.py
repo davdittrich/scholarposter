@@ -90,7 +90,8 @@ class StateManager:
     def _save_state(self, data: dict[str, Any]) -> None:
         self._atomic_write(self._state_path, data)
 
-    def update_platform_state(self, platform: str, ps: PlatformState) -> None:
+    def update_platform_state(self, platform: str, ps: PlatformState, toot_id: Optional[int] = None) -> None:
+        """Merge `ps` into the platform entry. `toot_id` names the toot behind `last_error` when `ps` does not move `last_toot_id`."""
         if self._lock_fd is None:
             logger.warning("update_platform_state called without holding lock")
         state = self.load_state()
@@ -108,8 +109,9 @@ class StateManager:
         # Accumulate failure history (intentionally outside model_dump — append semantics)
         if ps.last_error:
             history = list(entry.get("recent_errors", []))
+            error_toot_id = toot_id if toot_id is not None else ps.last_toot_id
             history.append({
-                "toot_id": str(ps.last_toot_id) if ps.last_toot_id else "",
+                "toot_id": str(error_toot_id) if error_toot_id else "",
                 "error": ps.last_error,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             })

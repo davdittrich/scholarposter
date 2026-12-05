@@ -245,19 +245,23 @@ def run(
                 user_id = mastodon.me()["id"]
 
             since_id = state_mgr.get_since_id(plat)
-            post = collector.fetch_oldest_unprocessed(user_id=user_id, since_id=since_id)
-            if post is None:
+            posts = collector.fetch_unprocessed(user_id=user_id, since_id=since_id)
+            if not posts:
                 logger.info(f"[{plat}] No unprocessed toots found.")
                 continue
 
             # FR-8: evaluate filters BEFORE enrichment (fail fast, don't waste API calls)
-            filter_result = evaluate_filters(post, plat_cfg.filters)
-            if not filter_result.passed:
-                logger.info(f"[{plat}] Toot {post.source_id} filtered: {filter_result.reason}")
-                state_mgr.update_platform_state(plat, PlatformState(
-                    last_toot_id=int(post.source_id),
-                    last_status="skipped",
-                ))
+            post = None
+            for candidate in posts:
+                filter_result = evaluate_filters(candidate, plat_cfg.filters)
+                if filter_result.passed:
+                    post = candidate
+                    break
+                logger.info(f"[{plat}] Toot {candidate.source_id} filtered: {filter_result.reason}")
+            if post is None:
+                newest = max(int(p.source_id) for p in posts)
+                if not dry_run and _is_newer(state_mgr, plat, newest):
+                    state_mgr.update_platform_state(plat, PlatformState(last_toot_id=newest, last_status="skipped"))
                 continue
 
             post = pipeline.enrich(post)
@@ -272,50 +276,7 @@ def run(
                 time.sleep(2 ** attempt)
                 result = _dispatch_post(plat, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
 
-            # FR-90: audit log — one record per (toot, platform), outside dry_run guard
-            if cfg.audit.enabled:
-                record = build_audit_record(
-                    toot_id=post.source_id,
-                    platform=plat,
-                    post=post,
-                    result=result,
-                    dry_run=dry_run,
-                )
-                state_mgr.append_audit(record)
-
-            # FR-37: set last_posted_at on success; last_error on failure
-            # Dry-run: adapter still returns POSTED but we do NOT persist state
-            if not dry_run:
-                posted_at = datetime.now(timezone.utc) if result.status == PostStatus.POSTED else None
-                state_mgr.update_platform_state(plat, PlatformState(
-                    last_toot_id=int(post.source_id),
-                    last_status=result.status.value,
-                    last_posted_at=posted_at,
-                    last_error=result.error,
-                ))
-
-                # Append DOI-enriched links to bibliography
-                if result.status == PostStatus.POSTED:
-                    for link in post.links:
-                        if link.doi and link.title:
-                            authors: list[str] = []
-                            pub_year: Optional[int] = None
-                            cached = state_mgr.cache_get(f"doi:{link.doi}")
-                            if cached:
-                                authors = cached.get("authors", [])
-                                pub_year = cached.get("year")
-                            entry = BibliographyEntry(
-                                doi=link.doi,
-                                title=link.title,
-                                authors=authors,
-                                abstract=link.description or "",
-                                url=link.resolved_url or link.original_url,
-                                shared_at=datetime.now(timezone.utc),
-                                publication_year=pub_year,
-                                platforms=[plat],
-                                source_toot_id=post.source_id,
-                            )
-                            state_mgr.append_bibliography(entry)
+            _record_outcome(state_mgr, cfg, plat, post, result, dry_run)
 
             if result.status == PostStatus.POSTED:
                 logger.info(f"[{plat}] Posted {post.source_id}: {result.post_url}")
@@ -330,6 +291,71 @@ def run(
                     notified_platforms.add(plat)
     finally:
         state_mgr.release_lock()
+
+
+def _is_newer(state_mgr: StateManager, platform: str, toot_id: int) -> bool:
+    """The watermark rule: `last_toot_id` only moves forward."""
+    current = state_mgr.get_since_id(platform)
+    return current is None or toot_id > current
+
+
+def _record_outcome(
+    state_mgr: StateManager,
+    cfg: ScholarposterConfig,
+    platform: str,
+    post: UnifiedPost,
+    result: PostResult,
+    dry_run: bool,
+) -> None:
+    """Audit, then (not in dry-run) write state and bibliography. The one owner of the watermark.
+
+    SKIPPED means no post was attempted, so it never moves `last_toot_id`; POSTED and FAILED
+    move it only to a newer toot, so a retry of an older toot cannot rewind it.
+    """
+    # FR-90: audit log — one record per (toot, platform), outside dry_run guard
+    if cfg.audit.enabled:
+        state_mgr.append_audit(build_audit_record(
+            toot_id=post.source_id, platform=platform, post=post, result=result, dry_run=dry_run,
+        ))
+    if dry_run:
+        return
+
+    toot_id = int(post.source_id)
+    fields: dict[str, Any] = {}
+    if result.status != PostStatus.SKIPPED and _is_newer(state_mgr, platform, toot_id):
+        fields["last_toot_id"] = toot_id
+    # FR-37: set last_posted_at on success; last_error on failure
+    state_mgr.update_platform_state(platform, PlatformState(
+        last_status=result.status.value,
+        last_posted_at=datetime.now(timezone.utc) if result.status == PostStatus.POSTED else None,
+        last_error=result.error,
+        **fields,
+    ), toot_id=toot_id)
+
+    if result.status == PostStatus.POSTED:
+        # The toot is already posted: a bibliography failure must not abort the run.
+        try:
+            for link in post.links:
+                if link.doi and link.title:
+                    authors: list[str] = []
+                    pub_year: Optional[int] = None
+                    cached = state_mgr.cache_get(f"doi:{link.doi}")
+                    if cached:
+                        authors = cached.get("authors", [])
+                        pub_year = cached.get("year")
+                    state_mgr.append_bibliography(BibliographyEntry(
+                        doi=link.doi,
+                        title=link.title,
+                        authors=authors,
+                        abstract=link.description or "",
+                        url=link.resolved_url or link.original_url,
+                        shared_at=datetime.now(timezone.utc),
+                        publication_year=pub_year,
+                        platforms=[platform],
+                        source_toot_id=post.source_id,
+                    ))
+        except Exception as e:
+            logger.error(f"[{platform}] Bibliography not updated for toot {post.source_id}: {e}")
 
 
 def _build_mastodon_client(
@@ -377,7 +403,7 @@ def _dispatch_post(
         if not email or not password:
             return PostResult(
                 platform=platform,
-                status=PostStatus.FAILED,
+                status=PostStatus.SKIPPED,
                 error="Missing BLUESKY_EMAIL or BLUESKY_PASSWORD env vars",
             )
         from atproto import Client
@@ -386,7 +412,7 @@ def _dispatch_post(
         try:
             client.login(email, password)
         except Exception as e:
-            return PostResult(platform=platform, status=PostStatus.FAILED,
+            return PostResult(platform=platform, status=PostStatus.SKIPPED,
                               error=f"Bluesky login failed: {_redact(str(e))}")
         adapter = BlueskyAdapter(client=client, hashtag_rules=plat_cfg.hashtag_rules, media_config=plat_cfg.media, include_source_link=plat_cfg.include_source_link)
     elif platform == "linkedin":
@@ -402,7 +428,7 @@ def _dispatch_post(
         if not token or not owner:
             return PostResult(
                 platform=platform,
-                status=PostStatus.FAILED,
+                status=PostStatus.SKIPPED,
                 error="Missing LINKEDIN_ACCESS_TOKEN or LINKEDIN_OWNER_URN env vars",
             )
         from scholarposter.adapters.linkedin import LinkedInAdapter
@@ -610,16 +636,7 @@ def retry(
             time.sleep(2 ** attempt)
             result = _dispatch_post(platform, post, plat_cfg, dry_run, cfg=cfg, state_mgr=state_mgr, env_path=env_path)
 
-        # FR-37: set last_posted_at on success; last_error on failure
-        # Dry-run: adapter still returns POSTED but we do NOT persist state
-        if not dry_run:
-            posted_at = datetime.now(timezone.utc) if result.status == PostStatus.POSTED else None
-            state_mgr.update_platform_state(platform, PlatformState(
-                last_toot_id=int(post.source_id),
-                last_status=result.status.value,
-                last_posted_at=posted_at,
-                last_error=result.error,
-            ))
+        _record_outcome(state_mgr, cfg, platform, post, result, dry_run)
 
         if result.status == PostStatus.POSTED:
             logger.info(f"[{platform}] Retried {post.source_id}: {result.post_url}")

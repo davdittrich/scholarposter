@@ -216,7 +216,7 @@ class TestEnrichmentWired:
             mock_state_cls.from_config.return_value = mock_state
 
             mock_collector = MagicMock()
-            mock_collector.fetch_oldest_unprocessed.return_value = mock_post
+            mock_collector.fetch_unprocessed.return_value = [mock_post]
             mock_col_cls.return_value = mock_collector
 
             mock_pipeline = MagicMock()
@@ -280,7 +280,7 @@ class TestNotificationDispatch:
             mock_state_cls.from_config.return_value = mock_state
 
             mock_collector = MagicMock()
-            mock_collector.fetch_oldest_unprocessed.return_value = mock_post
+            mock_collector.fetch_unprocessed.return_value = [mock_post]
             mock_col_cls.return_value = mock_collector
 
             mock_pipe = MagicMock()
@@ -315,7 +315,7 @@ class TestNotificationDispatch:
             mock_state_cls.from_config.return_value = mock_state
 
             mock_collector = MagicMock()
-            mock_collector.fetch_oldest_unprocessed.return_value = mock_post
+            mock_collector.fetch_unprocessed.return_value = [mock_post]
             mock_col_cls.return_value = mock_collector
 
             mock_pipe = MagicMock()
@@ -391,7 +391,7 @@ class TestCliRun:
             mock_mastodon = MagicMock()
             mock_mastodon_cls.return_value = mock_mastodon
             mock_collector = MagicMock()
-            mock_collector.fetch_oldest_unprocessed.return_value = None
+            mock_collector.fetch_unprocessed.return_value = []
             mock_collector_cls.return_value = mock_collector
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
@@ -466,7 +466,7 @@ class TestCliRun:
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
             mock_state_cls.from_config.return_value = mock_state
-            mock_col_cls.return_value.fetch_oldest_unprocessed.return_value = mock_post
+            mock_col_cls.return_value.fetch_unprocessed.return_value = [mock_post]
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_filter.return_value = MagicMock(passed=True)
             mock_dispatch.return_value = PostResult(platform="bluesky", status=PostStatus.POSTED, post_url="https://bsky.app/p/1")
@@ -492,7 +492,7 @@ class TestCliRun:
             mock_state.acquire_lock.return_value = True
             mock_state.get_since_id.return_value = None
             mock_state_cls.from_config.return_value = mock_state
-            mock_col_cls.return_value.fetch_oldest_unprocessed.return_value = mock_post
+            mock_col_cls.return_value.fetch_unprocessed.return_value = [mock_post]
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_filter.return_value = MagicMock(passed=True)
             mock_dispatch.return_value = PostResult(platform="bluesky", status=PostStatus.FAILED, error="boom")
@@ -597,6 +597,7 @@ class TestRetryCommand:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state_cls.from_config.return_value = mock_state
+            mock_state.get_since_id.return_value = None
 
             mock_pipe = MagicMock()
             mock_pipe.enrich.return_value = mock_post
@@ -645,6 +646,7 @@ class TestRetryCommand:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state_cls.from_config.return_value = mock_state
+            mock_state.get_since_id.return_value = None
             mock_pipe = MagicMock()
             mock_pipe.enrich.return_value = mock_post
             mock_pipe_cls.return_value = mock_pipe
@@ -935,6 +937,7 @@ class TestRetryLockRelease:
             mock_state = MagicMock()
             mock_state.acquire_lock.return_value = True
             mock_state_cls.from_config.return_value = mock_state
+            mock_state.get_since_id.return_value = None
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_dispatch.return_value = PostResult(
                 platform="bluesky", status=PostStatus.POSTED, post_url="https://bsky.app/p/1"
@@ -975,7 +978,7 @@ class TestDryRunDoesNotAdvanceState:
             mock_state.get_since_id.return_value = None
             mock_state_cls.from_config.return_value = mock_state
 
-            mock_col_cls.return_value.fetch_oldest_unprocessed.return_value = mock_post
+            mock_col_cls.return_value.fetch_unprocessed.return_value = [mock_post]
             mock_pipe_cls.return_value.enrich.return_value = mock_post
             mock_filter.return_value = MagicMock(passed=True)
             mock_dispatch.return_value = PostResult(
@@ -991,9 +994,9 @@ class TestDryRunDoesNotAdvanceState:
 
 
 class TestBlueskyLoginFailure:
-    """Bluesky login failure must return PostResult(FAILED), not raise an exception."""
+    """Bluesky login failure must return PostResult(SKIPPED: nothing was posted), not raise an exception."""
 
-    def test_login_failure_returns_failed_result(self):
+    def test_login_failure_returns_skipped_result(self):
         from scholarposter.cli import _dispatch_post
 
         mock_post = MagicMock()
@@ -1009,7 +1012,7 @@ class TestBlueskyLoginFailure:
         ):
             result = _dispatch_post("bluesky", mock_post, plat_cfg, False)
 
-        assert result.status == PostStatus.FAILED
+        assert result.status == PostStatus.SKIPPED
         assert result.error is not None
         assert "login" in result.error.lower() or "bluesky" in result.error.lower()
 
@@ -1030,7 +1033,7 @@ class TestBlueskyLoginFailure:
         ):
             result = _dispatch_post("bluesky", mock_post, plat_cfg, False)
 
-        assert result.status == PostStatus.FAILED
+        assert result.status == PostStatus.SKIPPED
 
 
 class TestConfigLoadErrors:
@@ -1227,3 +1230,111 @@ class TestCorruptBibliography:
         assert result.exit_code == 1
         assert not isinstance(result.exception, ValueError)
         assert "corrupt" in result.output
+
+
+# ---------------------------------------------------------------------------
+# P1: the watermark moves only on a real outcome (real StateManager + real collector)
+# ---------------------------------------------------------------------------
+
+_FILTER_TOML = _BSKY_TOML + '\n[platforms.bluesky.filters]\nskip_hashtags=["skipme"]\n'
+
+
+def _raw_toot(toot_id: int, skip: bool = False) -> dict:
+    return {
+        "id": toot_id,
+        "content": f"<p>toot {toot_id}</p>",
+        "url": f"https://fediscience.org/@u/{toot_id}",
+        "created_at": "2026-01-01T00:00:00Z",
+        "tags": [{"name": "skipme"}] if skip else [],
+        "media_attachments": [],
+    }
+
+
+def _write_state(tmp_path, last_toot_id: int) -> Path:
+    path = tmp_path / "state.json"
+    path.write_text('{"bluesky": {"last_toot_id": %d, "last_status": "posted"}}' % last_toot_id)
+    return path
+
+
+def _invoke(tmp_path, args, toots, dispatch_result=None, toml=_FILTER_TOML, links=None):
+    """Run `args` against a real collector fed `toots` (newest first), a real state file, a stubbed poster."""
+    import json as _json
+    from scholarposter.cli import _dispatch_post as real_dispatch
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(toml)
+    by_id = {t["id"]: t for t in toots}
+    with (
+        patch("scholarposter.cli.Mastodon") as mock_mastodon_cls,
+        patch("scholarposter.cli.setup_logging"),
+        patch("scholarposter.cli.EnrichmentPipeline") as mock_pipe_cls,
+        patch("scholarposter.cli._dispatch_post") as mock_dispatch,
+    ):
+        mastodon = mock_mastodon_cls.return_value
+        mastodon.me.return_value = {"id": "1"}
+        mastodon.account_statuses.return_value = toots
+        mastodon.status.side_effect = lambda tid: by_id[int(tid)]
+        mock_pipe_cls.return_value.enrich.side_effect = lambda p: p.model_copy(update={"links": links or []})
+        if dispatch_result is not None:
+            mock_dispatch.return_value = dispatch_result
+        else:  # no stubbed result: the real dispatcher decides (missing env vars)
+            mock_dispatch.side_effect = real_dispatch
+        result = runner.invoke(app, args + ["--config", str(config_file)])
+    state_path = tmp_path / "state.json"
+    state = _json.loads(state_path.read_text()) if state_path.exists() else {}
+    return result, state.get("bluesky", {}), mock_dispatch
+
+
+class TestWatermarkMovesOnlyOnRealOutcome:
+    def test_dry_run_filtered_toot_leaves_state_unchanged(self, tmp_path):
+        state_path = _write_state(tmp_path, 5)
+        before = state_path.read_bytes()
+        result, _, _ = _invoke(tmp_path, ["run", "--dry-run"], [_raw_toot(6, skip=True)])
+        assert result.exit_code == 0, result.output
+        assert state_path.read_bytes() == before
+
+    def test_retry_older_toot_keeps_last_toot_id(self, tmp_path):
+        _write_state(tmp_path, 200)
+        failed = PostResult(platform="bluesky", status=PostStatus.FAILED, error="boom")
+        result, st, _ = _invoke(
+            tmp_path, ["retry", "--platform", "bluesky", "--toot-id", "100"], [_raw_toot(100)], failed,
+        )
+        assert result.exit_code == 1
+        assert st["last_toot_id"] == 200
+        assert st["recent_errors"][-1]["toot_id"] == "100"
+
+    def test_skipped_result_does_not_advance_last_toot_id(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("BLUESKY_EMAIL", raising=False)
+        monkeypatch.delenv("BLUESKY_PASSWORD", raising=False)
+        _write_state(tmp_path, 5)
+        result, st, _ = _invoke(tmp_path, ["run"], [_raw_toot(6)])
+        assert result.exit_code == 0, result.output
+        assert st["last_toot_id"] == 5
+        assert "BLUESKY" in st["last_error"]
+
+    def test_filtered_backlog_drained_in_one_run(self, tmp_path):
+        _write_state(tmp_path, 1)
+        toots = [_raw_toot(5), _raw_toot(4, skip=True), _raw_toot(3, skip=True), _raw_toot(2, skip=True)]
+        posted = PostResult(platform="bluesky", status=PostStatus.POSTED, post_url="https://bsky.app/p/1")
+        result, st, mock_dispatch = _invoke(tmp_path, ["run"], toots, posted)
+        assert result.exit_code == 0, result.output
+        assert mock_dispatch.call_count == 1
+        assert mock_dispatch.call_args[0][1].source_id == "5"
+        assert st["last_toot_id"] == 5
+
+    def test_bibliography_failure_does_not_abort_or_skip_state(self, tmp_path):
+        from loguru import logger
+        from scholarposter.models import LinkEnrichment
+        _write_state(tmp_path, 1)
+        (tmp_path / "bibliography.json").write_text("{not json")
+        link = LinkEnrichment(original_url="https://doi.org/10.1/x", title="T", doi="10.1/x")
+        posted = PostResult(platform="bluesky", status=PostStatus.POSTED, post_url="https://bsky.app/p/1")
+        messages: list[str] = []
+        sink_id = logger.add(lambda m: messages.append(str(m)), level="ERROR")
+        try:
+            result, st, _ = _invoke(tmp_path, ["run"], [_raw_toot(2)], posted, links=[link])
+        finally:
+            logger.remove(sink_id)
+        assert result.exit_code == 0, result.output
+        assert st["last_toot_id"] == 2
+        assert any("bibliography" in m.lower() for m in messages)
