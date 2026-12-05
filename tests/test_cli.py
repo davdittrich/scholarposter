@@ -422,6 +422,23 @@ class TestCliRun:
             result = runner.invoke(app, ["run", "--config", str(config_file)])
         assert result.exit_code == 0
 
+    def test_run_writes_log_next_to_config_not_in_cwd(self, tmp_path, monkeypatch):
+        conf_dir, cwd_dir = tmp_path / "a", tmp_path / "b"
+        conf_dir.mkdir()
+        cwd_dir.mkdir()
+        config_file = conf_dir / "config.toml"
+        config_file.write_text(_BASE_TOML)
+        monkeypatch.chdir(cwd_dir)
+        with (
+            patch("scholarposter.cli.StateManager") as mock_state_cls,
+            patch("scholarposter.cli.find_dotenv", return_value=""),
+        ):
+            mock_state_cls.return_value.acquire_lock.return_value = False
+            result = runner.invoke(app, ["run", "--config", str(config_file)])
+        assert result.exit_code == 0
+        assert (conf_dir / "scholarposter.log").exists()
+        assert not (cwd_dir / "scholarposter.log").exists()
+
     def test_mastodon_me_not_called_when_no_enabled_platforms(self, tmp_path):
         config_file = tmp_path / "config.toml"
         config_file.write_text(

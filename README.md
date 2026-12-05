@@ -279,7 +279,7 @@ crontab -e
 ```
 
 ```
-*/30 * * * * /home/user/scholarposter/.venv/bin/scholarposter run --config /home/user/scholarposter/config.toml >> /home/user/scholarposter/scholarposter.log 2>&1
+*/30 * * * * /home/user/scholarposter/.venv/bin/scholarposter run --config /home/user/scholarposter/config.toml >> /home/user/scholarposter/scholarposter.cron.log 2>&1
 ```
 
 `agy` and Lemonade require a `PATH` line at the top of your crontab:
