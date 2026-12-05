@@ -96,7 +96,7 @@ One function owns the method: `_summarize_long(text, call, max_bytes, prompt)`. 
 `_cut(result, max_chars)` replaces `result[:max_chars]` in `summarize()` and replaces the cut in `summarize_extractive`.
 
 1.  If `max_chars < 1`, return `""`. If `len(result) <= max_chars`, return the text unchanged.
-2.  Let `i` be the last space (`" "`) at an index of at most `max_chars - 1`, with `i > 0`. If it exists, return `result[:i].rstrip() + "…"`.
+2.  Let `i` be the last space (`" "`) at an index of at most `max_chars - 1`. Use the word-boundary cut only when `result[:i].rstrip()` is not empty; then return `result[:i].rstrip() + "…"`.
 3.  Otherwise return `result[:max_chars - 1] + "…"`.
 
 The result has at most `max_chars` characters. Only `" "` is a word boundary; newlines, tabs and languages written without spaces fall into step 3. `_cut` is idempotent, because `extractive` and `summarize()` both call it.

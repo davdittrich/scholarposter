@@ -50,10 +50,8 @@ def _cut(text: str, max_chars: int) -> str:
         return ""
     if len(text) <= max_chars:
         return text
-    i = text.rfind(" ", 0, max_chars)
-    if i > 0:
-        return text[:i].rstrip() + "\u2026"
-    return text[: max_chars - 1] + "\u2026"
+    head = text[: max(text.rfind(" ", 0, max_chars), 0)].rstrip()
+    return (head or text[: max_chars - 1]) + "…"
 
 
 def _fail(backend: str, reason: str) -> None:

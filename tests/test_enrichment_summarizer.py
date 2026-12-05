@@ -1031,6 +1031,7 @@ class TestCut:
             ("abc", 0, ""),
             ("é" * 10, 5, "éééé…"),
             ("ab  cdef", 5, "ab…"),
+            ("  abcdef", 5, "  ab…"),
         ],
     )
     def test_cases(self, text: str, n: int, expected: str) -> None:
