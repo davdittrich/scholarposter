@@ -21,9 +21,10 @@ If a backend fails (process not found, timeout, API error), it logs a WARNING su
 `Summarizer: lemonade failed: HTTPStatusError`, and the next one in the list is tried. If all fail, the card omits the summary; the post still goes
 through. An empty list `backends = []` summarizes nothing.
 
-> **Cloud warning.** The default list includes `agy`, which sends the page or paper
-> text (at most 50,000 bytes) to a cloud service when both local backends fail. The
-> summarizer logs a WARNING before each `agy` call. To stay local, remove `"agy"`:
+> **Cloud warning.** The default list includes `agy`, which sends the whole page or
+> paper text (no size cut; a long text goes in chunks of up to 1,000,000 bytes, and
+> each chunk is one call) to a cloud service when both local backends fail. The
+> summarizer logs a WARNING once per summarized link, before the first `agy` call. To stay local, remove `"agy"`:
 > `backends = ["lemonade", "ollama", "extractive"]`.
 
 ### Upgrading from the `backend` key
@@ -227,9 +228,19 @@ be used automatically. Reorder `preferred_models` in config to prioritize it.
 **Quantization:** All models use Q4_K_M quantization, the community consensus for
 best quality/speed tradeoff on CPU — retains 90–95% of full-precision quality.
 
-**Context window:** Default `ctx_size = 32768`. The input cap is 50,000 bytes, about
-13,000 tokens for English text and up to about 25,000 for math-heavy or non-English
-text, so the window fits. A smaller `ctx_size` saves RAM but can overflow on long papers.
+**Context window:** Default `ctx_size = 32768`. Each call gets at most
+`ctx_size - prompt_bytes` bytes of text, where `prompt_bytes` is the longest prompt the
+summarizer sends. That is half of the window at 2 bytes per token (the worst case for
+math-heavy or non-English text), so the reply has room. A text over that budget is
+split into chunks (at Markdown headings, paragraphs and sentence ends); each chunk is
+summarized, and the chunk summaries are joined and summarized again until they fit.
+There is no global size cut. A smaller `ctx_size` saves RAM and means more chunks. If
+`ctx_size` is not larger than the prompt, the backend is skipped for the run.
+
+**Load the model with the configured context.** The budget assumes the model runs with
+`ctx_size` tokens. If the loaded model has a smaller window (for example one loaded by
+hand earlier), it can cut a chunk without an error. Run `lemonade unload` and let
+scholarposter load the model, or load it with `--ctx-size` equal to `ctx_size`.
 
 ### Available models
 
@@ -368,6 +379,8 @@ ensure port 11434 is reachable.
 
 The summarization prompt applies to all LLM backends (agy, Lemonade, Ollama).
 It is sent as the system prompt; the article text follows as the user input.
+A long text is summarized in chunks with a built-in prompt; your prompt applies to
+the final call only (a text that fits one call gets your prompt directly).
 
 ```toml
 [enrichment.summarization]

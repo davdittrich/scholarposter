@@ -80,6 +80,22 @@ class TestExtractBodyText:
         # Should contain some of the article text
         assert "game" in result.lower() or "theory" in result.lower()
 
+    def test_headings_survive_as_markdown(self) -> None:
+        html = ("<html><body><article><h1>Title</h1><p>text</p>"
+                "<h2>Methods</h2><p>text</p></article></body></html>")
+        result = extract_body_text(html)
+        assert result is not None
+        assert "# Title" in result
+        assert "## Methods" in result
+
+    def test_tables_still_extracted_with_markdown_output(self) -> None:
+        html = ("<html><body><article><h1>Title</h1><p>" + "A long sentence about tables. " * 5
+                + "</p><table><tr><th>Col1</th><th>Col2</th></tr>"
+                "<tr><td>v1</td><td>v2</td></tr></table></article></body></html>")
+        result = extract_body_text(html)
+        assert result is not None
+        assert "Col1" in result and "v2" in result
+
     def test_returns_none_for_blank_page(self) -> None:
         result = extract_body_text("<!DOCTYPE html><html><head><title>X</title></head><body>   </body></html>")
         assert result is None

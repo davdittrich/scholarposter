@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import time as _time
 from math import sqrt
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 from loguru import logger
@@ -23,9 +23,20 @@ _LANGUAGE = "english"
 _MIN_SENTENCES = 3
 _MIN_SENTENCE_CHARS = 40  # Minimum chars to include a sentence in summary
 
-_MAX_STDIN_BYTES = 50_000  # 50 KB — safe for LLM context windows
 # Worst case for math-heavy or non-English text. English is about 4 bytes per token.
 _BYTES_PER_TOKEN = 2
+# One chunk for agy (about 500,000 tokens at the worst case, half of the default model's window)
+# and the input cap of the extractive backend.
+_MAX_CHUNK_BYTES = 1_000_000
+_CHUNK_PROMPT = (
+    "Summarize this part of a document in detail. "
+    "Keep every claim, number, method and result."
+)
+_REDUCE_PROMPT = _CHUNK_PROMPT + " Write at most half the length of the input."
+_SECTION = re.compile(r"(?m)^(?=#{1,6}\s)")
+_PARAGRAPH = re.compile(r"\n\s*\n")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_SEPARATOR = "\n\n"
 
 
 def _head(text: str, max_bytes: int) -> str:
@@ -50,6 +61,104 @@ def _cut(text: str, max_chars: int) -> str:
 def _fail(backend: str, reason: str) -> None:
     """Log why a backend gave no summary. The one owner of the failure message."""
     logger.warning("Summarizer: {} failed: {}", backend, reason)
+
+
+def _blen(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _fit(piece: str, max_bytes: int, levels: tuple) -> list[str]:
+    """Break piece into parts of at most max_bytes: split at the first level, recurse, else cut by bytes."""
+    piece = piece.strip()
+    if not piece:
+        return []
+    if _blen(piece) <= max_bytes:
+        return [piece]
+    if levels:
+        return [a for part in levels[0].split(piece) for a in _fit(part, max_bytes, levels[1:])]
+    parts = []
+    while piece:
+        part = _head(piece, max_bytes) or piece[0]  # a character wider than the limit still goes out
+        parts.append(part)
+        piece = piece[len(part):]
+    return parts
+
+
+def _split(text: str, max_bytes: int) -> list[str]:
+    """Split text into chunks of at most max_bytes UTF-8 bytes, separators included.
+
+    Splits at Markdown headings, then paragraphs, then sentence ends, then by bytes;
+    neighbouring pieces merge up to max_bytes. Always terminates.
+    """
+    chunks: list[str] = []
+    cur, size = "", 0
+    for atom in _fit(text, max_bytes, (_SECTION, _PARAGRAPH, _SENTENCE)):
+        n = _blen(atom)
+        if cur and size + len(_SEPARATOR) + n <= max_bytes:
+            cur, size = cur + _SEPARATOR + atom, size + len(_SEPARATOR) + n
+        else:
+            if cur:
+                chunks.append(cur)
+            cur, size = atom, n
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _map(chunks: list[str], call: Callable[[str, str], Optional[str]], prompt: str) -> Optional[str]:
+    """Summarize each chunk in order and join the summaries; None if any call returns None."""
+    parts = []
+    for chunk in chunks:
+        summary = call(chunk, prompt)
+        if summary is None:
+            return None
+        parts.append(summary)
+    return _SEPARATOR.join(parts)
+
+
+def _summarize_long(
+    text: str,
+    call: Callable[[str, str], Optional[str]],
+    max_bytes: int,
+    prompt: str,
+) -> Optional[str]:
+    """Summarize text of any length with call(text, prompt), one chunk per call (map-reduce).
+
+    A text that fits max_bytes is one call with prompt. Otherwise each chunk is summarized
+    with _CHUNK_PROMPT, the summaries are joined and reduced in rounds until the join fits,
+    and one last call with prompt gives the result. Returns None if any call returns None
+    or a reduce round does not shrink. BackendDown with timeout=True returns None when the
+    text has more than one chunk; every other BackendDown propagates.
+    """
+    chunks = _split(text, max_bytes) if _blen(text) > max_bytes else [text]
+    if len(chunks) == 1:
+        return call(chunks[0], prompt)
+    try:
+        joined = _map(chunks, call, _CHUNK_PROMPT)
+        while joined is not None and _blen(joined) > max_bytes:
+            shorter = _map(_split(joined, max_bytes), call, _REDUCE_PROMPT)
+            if shorter is not None and _blen(shorter) >= _blen(joined):
+                _fail("reduce", f"summaries did not shrink ({_blen(shorter)} bytes)")
+                return None
+            joined = shorter
+        return None if joined is None else call(joined, prompt)
+    except BackendDown as exc:
+        if exc.timeout:
+            return None
+        raise
+
+
+def _sum_usage(usages: list[AgyUsage]) -> Optional[AgyUsage]:
+    """One call keeps its usage as is; several add tokens, and the cost is unknown."""
+    if len(usages) < 2:
+        return usages[0] if usages else None
+    return AgyUsage(
+        tokens_used=sum(u.tokens_used for u in usages),
+        cost_usd=None,
+        cost_currency=None,
+        is_estimated=any(u.is_estimated for u in usages),
+        cost_is_estimated=False,
+    )
 
 
 def _collect_sentences(sentences, min_chars: int = _MIN_SENTENCE_CHARS) -> str:
@@ -337,9 +446,8 @@ def summarize(
     Returns (text, backend_name, usage) where text is the summary (or None if all backends fail),
     backend_name is the backend used, and usage is an AgyUsage object (if agy was used).
     """
-    # FR-20d: truncate input to safe byte limit
-    text = _head(text, _MAX_STDIN_BYTES)
-    prompt_bytes = len(prompt.encode("utf-8"))
+    # The longest prompt any call sends takes room out of a local model's context.
+    prompt_bytes = max(_blen(prompt), _blen(_REDUCE_PROMPT))
 
     result: Optional[str] = None
     used_backend: Optional[str] = None
@@ -350,45 +458,62 @@ def summarize(
     for b in backends:
         if b != "extractive" and b in down:
             continue
+        usages: list[AgyUsage] = []
+        usage = None  # only the backend that wins reports usage
         try:
-            if b == "agy":
-                if AGY_AVAILABLE:
-                    logger.warning("Summarizer: sending text to cloud backend agy")
-                result, usage, reason = summarize_via_agy(
-                    text,
-                    prompt=prompt,
-                    model=config.agy.model,
-                    timeout=config.agy.timeout_seconds,
-                )
-                if not result:
-                    _fail("agy", reason)
-            elif b == "lemonade":
-                result = summarize_lemonade(
-                    _head(text, config.lemonade.ctx_size * _BYTES_PER_TOKEN - prompt_bytes),
-                    model=config.lemonade.model,
-                    host=config.lemonade.host,
-                    prompt=prompt,
-                    timeout=config.lemonade.timeout_seconds,
-                    preferred_models=config.lemonade.preferred_models,
-                    ctx_size=config.lemonade.ctx_size,
-                    load_timeout=config.lemonade.load_timeout_seconds,
-                )
-            elif b == "ollama":
-                result = summarize_ollama(
-                    _head(text, config.ollama.num_ctx * _BYTES_PER_TOKEN - prompt_bytes),
-                    model=config.ollama.model,
-                    host=config.ollama.host,
-                    prompt=prompt,
-                    timeout=config.ollama.timeout_seconds,
-                    num_ctx=config.ollama.num_ctx,
-                    think_off=config.ollama.think_off,
-                )
-            elif b == "extractive":
+            if b == "extractive":
                 result = summarize_extractive(
-                    text,
+                    _head(text, _MAX_CHUNK_BYTES),
                     max_sentences=config.extractive.max_sentences,
                     max_chars=max_chars,
                 )
+            else:
+                if b == "agy":
+                    max_bytes = _MAX_CHUNK_BYTES
+
+                    def call(t: str, p: str) -> Optional[str]:
+                        out, used, reason = summarize_via_agy(
+                            t, prompt=p, model=config.agy.model, timeout=config.agy.timeout_seconds,
+                        )
+                        if used:
+                            usages.append(used)
+                        if not out:
+                            _fail("agy", reason)
+                        return out or None
+
+                    if AGY_AVAILABLE:
+                        logger.warning("Summarizer: sending text to cloud backend agy")
+                elif b == "lemonade":
+                    max_bytes = config.lemonade.ctx_size - prompt_bytes
+
+                    def call(t: str, p: str) -> Optional[str]:
+                        return summarize_lemonade(
+                            t,
+                            model=config.lemonade.model,
+                            host=config.lemonade.host,
+                            prompt=p,
+                            timeout=config.lemonade.timeout_seconds,
+                            preferred_models=config.lemonade.preferred_models,
+                            ctx_size=config.lemonade.ctx_size,
+                            load_timeout=config.lemonade.load_timeout_seconds,
+                        )
+                else:
+                    max_bytes = config.ollama.num_ctx - prompt_bytes
+
+                    def call(t: str, p: str) -> Optional[str]:
+                        return summarize_ollama(
+                            t,
+                            model=config.ollama.model,
+                            host=config.ollama.host,
+                            prompt=p,
+                            timeout=config.ollama.timeout_seconds,
+                            num_ctx=config.ollama.num_ctx,
+                            think_off=config.ollama.think_off,
+                        )
+                if max_bytes <= 0:
+                    raise BackendDown("context size too small for the prompt")
+                result = _summarize_long(text, call, max_bytes, prompt)
+                usage = _sum_usage(usages)
         except BackendDown as exc:
             _fail(b, exc.reason)
             down.add(b)

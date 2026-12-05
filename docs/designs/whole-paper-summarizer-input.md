@@ -54,7 +54,7 @@ There is no measurement phase. The owner does not want a performance study. Test
 
 ### Chunked summary
 
-One function owns the method: `_summarize_long(text, call, max_bytes, prompt, usage)`. `call(text, prompt)` is one model call and returns a string or `None`. `usage` is an accumulator that the `agy` `call` adds to. `summarize()` builds `call` for each backend, so Lemonade, Ollama and `agy` share one implementation and `summarize()` stays the only entry point.
+One function owns the method: `_summarize_long(text, call, max_bytes, prompt)`. `call(text, prompt)` is one model call and returns a string or `None`. The `agy` `call` that `summarize()` builds adds each reply's usage to a list that `summarize()` owns. `summarize()` builds `call` for each backend, so Lemonade, Ollama and `agy` share one implementation and `summarize()` stays the only entry point.
 
 1.  **Budget.**
     *   Lemonade and Ollama: `max_bytes = ctx - prompt_bytes`. This is `ctx * _BYTES_PER_TOKEN` minus half of that for the reply, minus the prompt. `_BYTES_PER_TOKEN` is 2. `prompt_bytes` is the UTF-8 length of the longest prompt sent (the user's prompt, or `_CHUNK_PROMPT` plus the reduce hint). The loaded context is assumed equal to the configured one.

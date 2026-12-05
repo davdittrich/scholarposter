@@ -43,11 +43,12 @@ def extract_og_tags(html_str: str) -> dict:
 def extract_body_text(html_str: str) -> Optional[str]:
     """Extract body text from an HTML string using trafilatura.
 
-    Returns the extracted plain text, or None if trafilatura returns empty/None.
+    Returns the extracted text as Markdown (headings keep their # markers, so the
+    summarizer can split at them), or None if trafilatura returns empty/None.
     """
     result = trafilatura.extract(
         html_str,
-        output_format="txt",
+        output_format="markdown",
         include_comments=False,
         include_tables=True,
     )

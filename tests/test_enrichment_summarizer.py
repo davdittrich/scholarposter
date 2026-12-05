@@ -721,17 +721,14 @@ class TestLemonadeAutoLoad:
 class TestStdinSafety:
     """FR-20d: stdin safety and byte limit."""
 
-    def test_input_truncated_at_byte_limit(self):
-        """Content exceeding byte limit is truncated before processing."""
-        from scholarposter.enrichment.summarizer import _MAX_STDIN_BYTES
-        huge = "A" * (_MAX_STDIN_BYTES + 10_000)
-        # Should not crash — extractive handles truncated input
-        text, backend, usage = summarize(
-            huge, backends=["extractive"], max_chars=150,
-            prompt="test", config=SummarizationConfig(),
-        )
-        # result may be None (too few sentences after truncation) or a string
-        assert text is None or isinstance(text, str)
+    def test_input_is_not_cut_at_50000_bytes(self):
+        """The old global 50,000-byte cut is gone; extractive sees up to _MAX_CHUNK_BYTES."""
+        huge = "A" * 60_000
+        with patch("scholarposter.enrichment.summarizer.summarize_extractive",
+                   return_value="ok") as fn:
+            summarize(huge, backends=["extractive"], max_chars=150,
+                      prompt="test", config=SummarizationConfig())
+        assert len(fn.call_args[0][0]) == 60_000
 
     def test_shell_metacharacters_do_not_crash(self):
         """Shell metacharacters in content don't crash the summarizer."""
@@ -745,29 +742,40 @@ class TestInputCappedToContext:
     """A backend must never get more text than its context window can hold.
 
     Ollama cuts the START of an over-long prompt, which drops the instruction.
-    Budget: 2 bytes per token (worst case, math-heavy text) minus the prompt.
+    Budget: ctx - prompt_bytes (ctx * 2 bytes, half of it kept free for the reply),
+    where prompt_bytes is the longest prompt sent. A longer text is split into chunks.
     """
 
     PROMPT = "Summarize:"
     TEXT = "x" * 1000
 
-    def _sent(self, backend: str, ctx: int) -> str:
+    def _sent(self, backend: str, ctx: int, prompt: str | None = None) -> list[str]:
+        """The text of every model call, in order."""
         cfg = SummarizationConfig(backends=[backend])
         cfg.ollama.num_ctx = ctx
         cfg.lemonade.ctx_size = ctx
         with patch(f"scholarposter.enrichment.summarizer.summarize_{backend}",
                    return_value="ok") as fn:
-            summarize(self.TEXT, backends=[backend], max_chars=150, prompt=self.PROMPT, config=cfg)
-        return fn.call_args[0][0]
+            summarize(self.TEXT, backends=[backend], max_chars=150,
+                      prompt=prompt or self.PROMPT, config=cfg, down=set())
+        return [c[0][0] for c in fn.call_args_list]
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
-    def test_text_is_cut_to_the_context_budget(self, backend: str) -> None:
-        sent = self._sent(backend, ctx=100)
-        assert len(sent.encode()) == 100 * 2 - len(self.PROMPT.encode())
+    def test_every_call_fits_ctx_minus_the_longest_prompt(self, backend: str) -> None:
+        from scholarposter.enrichment.summarizer import _REDUCE_PROMPT
+        budget = 400 - len(_REDUCE_PROMPT.encode())
+        sent = self._sent(backend, ctx=400)
+        assert len(sent) > 1
+        assert max(len(t.encode()) for t in sent) == budget
+
+    @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
+    def test_a_longer_user_prompt_sets_the_budget(self, backend: str) -> None:
+        sent = self._sent(backend, ctx=400, prompt="p" * 300)
+        assert max(len(t.encode()) for t in sent) == 400 - 300
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
     def test_default_window_keeps_the_whole_input(self, backend: str) -> None:
-        assert self._sent(backend, ctx=32768) == self.TEXT
+        assert self._sent(backend, ctx=32768) == [self.TEXT]
 
     def test_other_backends_are_not_cut_by_num_ctx(self) -> None:
         cfg = SummarizationConfig(backends=["extractive"])
@@ -811,8 +819,18 @@ class TestHeadClamp:
         assert _head("abcdef", -1) == ""
 
     @pytest.mark.parametrize("backend", ["ollama", "lemonade"])
-    def test_context_smaller_than_prompt_sends_no_text(self, backend: str) -> None:
-        assert TestInputCappedToContext()._sent(backend, ctx=1) == ""
+    def test_context_smaller_than_prompt_marks_the_backend_down(self, backend: str) -> None:
+        """ctx=1 with a 10-byte prompt: max_bytes <= 0 is a config error; no call, backend down."""
+        cfg = SummarizationConfig(backends=[backend])
+        cfg.ollama.num_ctx = 1
+        cfg.lemonade.ctx_size = 1
+        down: set[str] = set()
+        with patch(f"scholarposter.enrichment.summarizer.summarize_{backend}") as fn:
+            out = summarize("x" * 50, backends=[backend], max_chars=150, prompt="Summarize:",
+                            config=cfg, down=down)
+        fn.assert_not_called()
+        assert out == (None, None, None)
+        assert down == {backend}
 
 
 class TestAgyFailureLogOwner:
@@ -1040,3 +1058,271 @@ class TestCut:
         k = MULTI_SENTENCE_TEXT.find(kept)
         assert k >= 0
         assert MULTI_SENTENCE_TEXT[k + len(kept)] == " "
+
+
+class TestSplit:
+    """_split(text, max_bytes): headings, paragraphs, sentence ends, hard byte cut. Sizes are UTF-8 bytes."""
+
+    def _split(self, text: str, n: int = 90) -> list[str]:
+        from scholarposter.enrichment.summarizer import _split
+        return _split(text, n)
+
+    def test_sections_merge_up_to_the_limit(self) -> None:
+        s1 = "# A\n" + "a" * 26  # 30 bytes
+        s2 = "## B\n" + "b" * 35  # 40 bytes
+        s3 = "## C\n" + "c" * 55  # 60 bytes
+        chunks = self._split(f"{s1}\n{s2}\n{s3}")
+        assert chunks == [f"{s1}\n\n{s2}", s3]
+
+    def test_a_section_over_the_limit_splits_at_paragraphs(self) -> None:
+        p = "p" * 60
+        chunks = self._split("# H\n\n" + f"\n\n".join([p, p, p]))
+        assert chunks == [f"# H\n\n{p}", p, p]
+
+    def test_a_paragraph_over_the_limit_splits_at_sentence_ends(self) -> None:
+        sent = "s" * 39 + "."
+        chunks = self._split(" ".join([sent] * 4))
+        assert chunks == [f"{sent}\n\n{sent}"] * 2
+
+    def test_no_sentence_end_cuts_at_the_byte_limit_and_terminates(self) -> None:
+        chunks = self._split("x" * 1000)
+        assert [len(c) for c in chunks] == [90] * 11 + [10]
+        assert "".join(chunks) == "x" * 1000
+
+    def test_cut_never_splits_a_utf8_character(self) -> None:
+        chunks = self._split("é" * 100)
+        assert [len(c.encode()) for c in chunks] == [90, 90, 20]
+        assert "".join(chunks) == "é" * 100
+
+    def test_odd_limit_drops_no_character(self) -> None:
+        chunks = self._split("é" * 10, 5)
+        assert all(len(c.encode()) <= 5 for c in chunks)
+        assert "".join(chunks) == "é" * 10
+
+    def test_a_character_wider_than_the_limit_still_terminates(self) -> None:
+        assert self._split("é" * 3, 1) == ["é", "é", "é"]
+
+    def test_empty_text_has_no_chunks(self) -> None:
+        assert self._split("  \n\n ") == []
+
+
+def _fake_call(calls: list, reply=None):
+    def call(text: str, prompt: str):
+        calls.append((text, prompt))
+        return f"sum-{text[0]}" if reply is None else reply(len(calls), text, prompt)
+    return call
+
+
+THREE_PARAS = "\n\n".join(["a" * 80, "b" * 80, "c" * 80])
+
+
+class TestSummarizeLong:
+    """_summarize_long with max_bytes=90 and the prompt "Summarize:"."""
+
+    def _run(self, text: str, call):
+        from scholarposter.enrichment.summarizer import _summarize_long
+        return _summarize_long(text, call, 90, "Summarize:")
+
+    def test_a_fitting_text_makes_one_call_with_the_user_prompt(self) -> None:
+        calls: list = []
+        assert self._run("z" * 50, _fake_call(calls)) == "sum-z"
+        assert calls == [("z" * 50, "Summarize:")]
+
+    def test_map_then_one_final_call(self) -> None:
+        from scholarposter.enrichment.summarizer import _CHUNK_PROMPT
+        calls: list = []
+        self._run(THREE_PARAS, _fake_call(calls))
+        assert calls == [
+            ("a" * 80, _CHUNK_PROMPT), ("b" * 80, _CHUNK_PROMPT), ("c" * 80, _CHUNK_PROMPT),
+            ("sum-a\n\nsum-b\n\nsum-c", "Summarize:"),
+        ]
+
+    def test_reduce_round_then_final(self) -> None:
+        from scholarposter.enrichment.summarizer import _REDUCE_PROMPT
+        calls: list = []
+        reply = lambda n, t, p: "m" * 50 if n <= 3 else ("r" * 20 if n <= 6 else "final")
+        assert self._run(THREE_PARAS, _fake_call(calls, reply)) == "final"
+        assert len(calls) == 7
+        assert [p for _, p in calls[3:6]] == [_REDUCE_PROMPT] * 3
+        assert _REDUCE_PROMPT.endswith("at most half the length of the input.")
+        assert calls[6] == ("\n\n".join(["r" * 20] * 3), "Summarize:")
+
+    def test_a_round_that_does_not_shrink_fails_the_backend(self) -> None:
+        calls: list = []
+        assert self._run(THREE_PARAS, _fake_call(calls, lambda n, t, p: "m" * 50)) is None
+        assert len(calls) == 6  # map 3 + one reduce round of 3; no final call
+
+    def test_a_round_one_byte_shorter_is_accepted(self) -> None:
+        """Strict shrink: a join of 153 bytes after 154 goes on; 153 > 90, so a second round runs."""
+        calls: list = []
+        reply = lambda n, t, p: ("m" * 50 if n <= 5 else "r" * 49 if n == 6
+                                 else "q" * 20 if n <= 9 else "fin")
+        assert self._run(THREE_PARAS, _fake_call(calls, reply)) == "fin"
+        assert len(calls) == 10
+
+    def test_a_failed_call_fails_the_backend_at_once(self) -> None:
+        calls: list = []
+        assert self._run(THREE_PARAS, _fake_call(calls, lambda n, t, p: None if n == 2 else "s")) is None
+        assert len(calls) == 2
+
+    def test_timeout_on_a_later_map_call_of_a_multi_chunk_text_returns_none(self) -> None:
+        from scholarposter.enrichment.summarizer import BackendDown
+
+        def reply(n, t, p):
+            if n == 2:
+                raise BackendDown("ReadTimeout", timeout=True)
+            return "s"
+        assert self._run(THREE_PARAS, _fake_call([], reply)) is None
+
+    def test_timeout_on_a_single_chunk_text_propagates(self) -> None:
+        from scholarposter.enrichment.summarizer import BackendDown
+
+        def reply(n, t, p):
+            raise BackendDown("ReadTimeout", timeout=True)
+        with pytest.raises(BackendDown):
+            self._run("z" * 50, _fake_call([], reply))
+
+    def test_other_backend_down_on_a_multi_chunk_text_propagates(self) -> None:
+        from scholarposter.enrichment.summarizer import BackendDown
+
+        def reply(n, t, p):
+            if n == 2:
+                raise BackendDown("ConnectError", timeout=False)
+            return "s"
+        with pytest.raises(BackendDown):
+            self._run(THREE_PARAS, _fake_call([], reply))
+
+
+class TestChunkedSummarize:
+    """summarize() builds one call per backend over the shared _summarize_long."""
+
+    @staticmethod
+    def _cfg(backends, budget: int = 90):
+        from scholarposter.enrichment.summarizer import _REDUCE_PROMPT
+        cfg = SummarizationConfig(backends=backends, max_chars=500)
+        cfg.lemonade.model = "m"
+        cfg.lemonade.ctx_size = len(_REDUCE_PROMPT.encode()) + budget
+        cfg.ollama.num_ctx = cfg.lemonade.ctx_size
+        return cfg
+
+    @staticmethod
+    def _echo(text, **kw):
+        return f"sum-{text[0]}"
+
+    def test_a_failed_call_moves_the_chain_to_the_next_backend_from_chunk_one(self) -> None:
+        cfg = self._cfg(["lemonade", "ollama"])
+        seen: list[str] = []
+
+        def ollama(text, **kw):
+            seen.append(text)
+            return f"sum-{text[0]}"
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                   side_effect=["s", None]), \
+             patch("scholarposter.enrichment.summarizer.summarize_ollama", side_effect=ollama):
+            out = summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
+                            prompt="Summarize:", config=cfg, down=set())
+        assert out[:2] == ("sum-s", "ollama")
+        assert seen[0] == "a" * 80
+
+    def test_timeout_in_a_multi_chunk_run_fails_the_link_only(self) -> None:
+        from scholarposter.enrichment.summarizer import BackendDown
+        cfg = self._cfg(["lemonade", "extractive"])
+        down: set[str] = set()
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                   side_effect=["s", BackendDown("ReadTimeout", timeout=True)]), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            out = summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
+                            prompt="Summarize:", config=cfg, down=down)
+        assert out[:2] == ("ext", "extractive")
+        assert down == set()
+
+    def test_timeout_in_a_single_call_marks_the_backend_down(self) -> None:
+        from scholarposter.enrichment.summarizer import BackendDown
+        cfg = self._cfg(["lemonade", "extractive"])
+        down: set[str] = set()
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                   side_effect=BackendDown("ReadTimeout", timeout=True)), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            summarize("z" * 50, backends=cfg.backends, max_chars=500,
+                      prompt="Summarize:", config=cfg, down=down)
+        assert down == {"lemonade"}
+
+    def test_a_non_timeout_failure_in_a_multi_chunk_run_marks_the_backend_down(self) -> None:
+        from scholarposter.enrichment.summarizer import BackendDown
+        cfg = self._cfg(["lemonade", "extractive"])
+        down: set[str] = set()
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade",
+                   side_effect=["s", BackendDown("ConnectError", timeout=False)]), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            summarize(THREE_PARAS, backends=cfg.backends, max_chars=500,
+                      prompt="Summarize:", config=cfg, down=down)
+        assert down == {"lemonade"}
+
+    def test_agy_budget_is_the_chunk_constant_and_usage_sums(self) -> None:
+        import scholarposter.enrichment.summarizer as mod
+        cfg = SummarizationConfig(backends=["agy"], max_chars=500)
+        two = "\n\n".join(["a" * 80, "b" * 80])
+        usages = [AgyUsage(10, 0.5, "USD", False), AgyUsage(20, None, None, True), AgyUsage(30, None, None, False)]
+        replies = [("s" * 20, u, None) for u in usages]
+        with patch.object(mod, "_MAX_CHUNK_BYTES", 90), \
+             patch("scholarposter.enrichment.summarizer.summarize_via_agy", side_effect=replies) as fn:
+            text, backend, usage = summarize(two, backends=["agy"], max_chars=500,
+                                             prompt="Summarize:", config=cfg, down=set())
+        assert fn.call_count == 3
+        assert backend == "agy"
+        assert (usage.tokens_used, usage.is_estimated, usage.cost_usd) == (60, True, None)
+
+    def test_agy_failure_midway_returns_no_usage_to_the_next_backend(self) -> None:
+        import scholarposter.enrichment.summarizer as mod
+        cfg = SummarizationConfig(backends=["agy", "extractive"], max_chars=500)
+        two = "\n\n".join(["a" * 80, "b" * 80])
+        replies = [("s", AgyUsage(10, None, None, False), None), (None, None, "x")]
+        with patch.object(mod, "_MAX_CHUNK_BYTES", 90), \
+             patch("scholarposter.enrichment.summarizer.summarize_via_agy", side_effect=replies), \
+             patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext"):
+            out = summarize(two, backends=cfg.backends, max_chars=500, prompt="Summarize:",
+                            config=cfg, down=set())
+        assert out == ("ext", "extractive", None)
+
+    def test_cloud_warning_logs_once_per_call_not_per_chunk(self) -> None:
+        import scholarposter.enrichment.summarizer as mod
+        from loguru import logger
+        messages, lid = _warnings()
+        cfg = SummarizationConfig(backends=["agy"], max_chars=500)
+        replies = [("s" * 20, AgyUsage(1, None, None, False), None)] * 4
+        try:
+            with patch.object(mod, "_MAX_CHUNK_BYTES", 90), \
+                 patch.object(mod, "AGY_AVAILABLE", True), \
+                 patch("scholarposter.enrichment.summarizer.summarize_via_agy", side_effect=replies) as fn:
+                summarize(THREE_PARAS, backends=["agy"], max_chars=500, prompt="Summarize:",
+                          config=cfg, down=set())
+        finally:
+            logger.remove(lid)
+        assert fn.call_count == 4
+        assert [m for m in messages if "cloud" in m] == ["Summarizer: sending text to cloud backend agy"]
+
+    def test_extractive_gets_at_most_the_chunk_budget(self) -> None:
+        cfg = SummarizationConfig(backends=["extractive"], max_chars=500)
+        with patch("scholarposter.enrichment.summarizer.summarize_extractive", return_value="ext") as fn:
+            summarize("é" * 700_000, backends=["extractive"], max_chars=500, prompt="p",
+                      config=cfg, down=set())
+        got = fn.call_args[0][0]
+        assert len(got.encode()) == 1_000_000
+
+    def test_end_to_end_the_last_chunk_reaches_the_final_call(self) -> None:
+        import re
+        text = "\n\n".join(f"M{i:04d} " + "w" * 93 for i in range(2000))
+        assert len(text.encode()) >= 200_000
+        cfg = SummarizationConfig(backends=["lemonade"], max_chars=500)
+        cfg.lemonade.model = "m"
+        seen: list[str] = []
+
+        def echo(t, **kw):
+            seen.append(t)
+            return re.findall(r"M\d{4}", t)[-1]
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", side_effect=echo):
+            out = summarize(text, backends=["lemonade"], max_chars=500, prompt="Sum:",
+                            config=cfg, down=set())
+        assert len(seen) > 2
+        assert "M1999" in seen[-1]
+        assert out[:2] == ("M1999", "lemonade")

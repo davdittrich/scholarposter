@@ -18,7 +18,7 @@ scholarposter writes a one-sentence summary (at most 150 characters) for each li
 
 The default chain becomes `["lemonade", "ollama", "agy", "extractive"]`. The LFM3 defaults are experimental: they rest on one spike run (see Spike Results) and on the live check before release.
 
-**Privacy.** When both local backends fail, the default chain sends the page or paper text (at most 50,000 bytes, as today) to cloud `agy`. A default-config user moves from no cloud use to possible cloud use. The summarizer logs a WARNING before each `agy` call (once per link), and the docs and release notes say this. A user who wants to stay local removes `"agy"` from the list. Local inference sends no text to a cloud service when `host` is local. Page and PDF fetches and the model download still use the network.
+**Privacy.** When both local backends fail, the default chain sends the whole page or paper text (since the chunked summary, no longer cut at 50,000 bytes) to cloud `agy`. A default-config user moves from no cloud use to possible cloud use. The summarizer logs a WARNING before each `agy` call (once per link), and the docs and release notes say this. A user who wants to stay local removes `"agy"` from the list. Local inference sends no text to a cloud service when `host` is local. Page and PDF fetches and the model download still use the network.
 
 **Deferred.** Whole-paper input, the length retry and the per-run failure skip are a separate design: `docs/designs/whole-paper-summarizer-input.md`. Until it ships, the input cap stays 50,000 bytes, PDFs stop at 20 pages, a result over `max_chars` is hard-cut, and each link retries a failed backend.
 
@@ -67,7 +67,7 @@ Nothing pulls the models automatically. Lemonade on port 13305 (or `host` set) w
 
 *   **Given**: The shipped config, Lemonade running, LFM3 pulled. A toot links to a page or PDF.
 *   **When**: `scholarposter run` processes the toot.
-*   **Then**: The enrichment step (Stage 5, `pipeline.py`) sends the text (at most 50,000 bytes) to Lemonade with the LFM3 id. The card gets a summary of at most 150 characters and `llm_backend_used` is `lemonade`.
+*   **Then**: The enrichment step (Stage 5, `pipeline.py`) sends the text to Lemonade with the LFM3 id, in chunks that fit the context (a text over the budget is summarized chunk by chunk). The card gets a summary of at most 150 characters and `llm_backend_used` is `lemonade`.
 
 ### CUJ 2: Lemonade is down
 
@@ -94,7 +94,7 @@ Nothing pulls the models automatically. Lemonade on port 13305 (or `host` set) w
 `summarize()` in `enrichment/summarizer.py` is the one owner of the chain. It receives `backends`, walks the list in order, and returns the first non-empty result. Each backend function makes one call to one service. Config owns the order and the per-backend settings. No registry and no new module.
 
 ```text
-pipeline.py Stage 5 -> summarize(text, backends, ...)   (cuts text to 50,000 bytes, as today)
+pipeline.py Stage 5 -> summarize(text, backends, ...)   (splits text into chunks that fit the backend; no global cut)
     "lemonade"   POST {host}/v1/chat/completions  {model, messages, ctx_size}
     "ollama"     POST {host}/api/generate         {model, prompt, options.num_ctx, think:false if think_off}
     "agy"        agy --add-dir TMP --sandbox --mode plan --print PROMPT   (cwd=TMP, text in the prompt)
@@ -108,7 +108,7 @@ pipeline.py Stage 5 -> summarize(text, backends, ...)   (cuts text to 50,000 byt
 *   `GeminiSummarizationConfig` becomes `AgySummarizationConfig`, and the field `gemini` becomes `agy`. Timeout is 90 s (cloud calls took 24 to 49 s; `config.py`).
 *   A `model_validator(mode="before")` rejects the keys `backend` and `gemini`. It checks `isinstance(data, dict)` first and raises `ConfigError` (as `DiscoveryConfig` already does from a validator; pydantic does not wrap it). The message is one constant: `[enrichment.summarization]: 'backend' is now 'backends' (a list, for example ["lemonade", "ollama", "agy", "extractive"]) and the 'gemini' table is now 'agy'`.
 *   Lemonade defaults: `model = "LFM3-1.7B-GGUF"`, `host = "http://127.0.0.1:13305"`, `ctx_size = 32768`. Ollama defaults: `model = "hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M"`, new `num_ctx = 32768`, new `think_off = true`. `preferred_models` and all timeouts stay (Lemonade 60 s call and 180 s `load_timeout_seconds` for the auto-loader only; Ollama 30 s; `agy` 90 s).
-*   **Why 32768.** The input cap stays 50,000 bytes. At the spike's 4 bytes per token (one English text) that is about 13,000 tokens. Math-heavy or non-English text can reach 2 bytes per token, about 25,000 tokens, which still fits. The spike tested only 131072. The live check (Verification Plan, step 1) measures 32768.
+*   **Why 32768.** The summarizer sends each call at most `ctx - prompt_bytes` bytes (chunked summary; the old 50,000-byte cut is gone). At 4 bytes per token (one English text) a full chunk is about 8,000 tokens in a 32768 window; math-heavy or non-English text can reach 2 bytes per token, about 16,000 tokens, which leaves half the window for the reply. The spike tested only 131072. The live check (Verification Plan, step 1) measures 32768.
 
 ### One owner for "rejected config" (`scholarposter/cli.py`)
 
@@ -241,7 +241,7 @@ Tests cross the same interfaces callers use: `load_config` / `SummarizationConfi
 *   `scholarposter/README.md`, `scholarposter/enrichment/README.md` (untracked, ship with these commits): chain, module entry, `summarize_via_agy`, `AgyUsage`, new keys. The grep also covers `scholarposter/audit/README.md` and `scholarposter/auth/README.md` (no hits today).
 *   Release notes: in the PR description (see Files).
 
-**Not changed:** `CLAUDE.md` (gitignored, ticket `mastodon-v8n`), the `CandidatePaper.mode` comment (`mastodon-hrb`), `pyproject.toml` (no new dependency), the 50,000-byte cap, the 20-page limit, the hard cut and the `agy` token estimate.
+**Not changed:** `CLAUDE.md` (gitignored, ticket `mastodon-v8n`), the `CandidatePaper.mode` comment (`mastodon-hrb`), `pyproject.toml` (no new dependency), the input cap (replaced later by the chunked summary), the 20-page limit, the hard cut and the `agy` token estimate.
 
 ### Verification Plan
 
@@ -249,8 +249,8 @@ The smallest proof set for the Goals:
 
 *   **Unit and CLI tests**: `source .venv/bin/activate && pytest` on the exact head of each commit. New and changed tests fail on old code first. This proves the chain, the validator, the CLI exit, the request bodies and `cwd`.
 *   **Coverage**: `pytest --cov=scholarposter --cov-report=term-missing` meets the thresholds in `.coverage-thresholds.json`. `pyproject.toml` configures no linter, so none runs.
-*   **Live check, once, after commit 2** (its raw output, with timings and the Ctx value, goes in the PR description) (script in the session scratchpad, not committed; a 50,000-byte text and a short abstract from the project's own link data):
-    1.  Run `lemonade unload`. Shipped config, 50,000-byte text: backend `lemonade`, result non-empty and at most `max_chars`, `lemonade status` shows Ctx 32768. Record the time. If the cold call exceeds 60 s, raise the Lemonade `timeout_seconds` default to the measured time plus margin before release.
+*   **Live check, once, after commit 2** (its raw output, with timings and the Ctx value, goes in the PR description) (script in the session scratchpad, not committed; a long text and a short abstract from the project's own link data):
+    1.  Run `lemonade unload`. Shipped config, long text: backend `lemonade`, result non-empty and at most `max_chars`, `lemonade status` shows Ctx 32768. Record the time. If the cold call exceeds 60 s, raise the Lemonade `timeout_seconds` default to the measured time plus margin before release.
     2.  Lemonade stopped: backend `ollama`, no `</think>` in the text.
     3.  `backends = ["agy"]`, abstract only: backend `agy` returns a non-empty summary with `--sandbox --mode plan`, and the log shows the cloud WARNING. If the sandbox breaks the call, stop and remove `agy` from the default chain.
     4.  Over-limit input (for example 200,000 bytes, sent directly to each backend function) on Lemonade and on Ollama: record in the PR whether each errors or truncates silently. A silent truncation gets a ticket. It changes no code in this release.
