@@ -8,6 +8,7 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import typer
 from loguru import logger
 
@@ -36,6 +37,11 @@ SETUP_INSTRUCTIONS = """LinkedIn OAuth setup required. Follow these steps:
    LINKEDIN_CLIENT_ID=your-client-id
    LINKEDIN_CLIENT_SECRET=your-client-secret
 5. Re-run: scholarposter auth linkedin"""
+
+
+def _short(e: Exception) -> str:
+    """One-line user text: never the request, so no secret leaks."""
+    return e.message if isinstance(e, OAuthError) else type(e).__name__
 
 
 def _expiry_iso(expires_in_seconds: int) -> str:
@@ -107,9 +113,9 @@ def linkedin(
 
         typer.echo(f"LinkedIn authorized. Token expires {_expiry_date(tokens['expires_in'])}. Credentials saved to .env.")
 
-    except OAuthError as e:
-        typer.echo(f"Error: {e.message}", err=True)
-        raise typer.Exit(code=e.exit_code)
+    except (OAuthError, httpx.HTTPError, KeyError) as e:
+        typer.echo(f"Error: {_short(e)}", err=True)
+        raise typer.Exit(code=2)
 
 
 @auth_app.command(name="mastodon")
@@ -176,7 +182,8 @@ def mastodon_auth(
     # FR-68: OAuth code flow
     typer.echo("Authorizing...")
     mastodon = Mastodon(client_id=str(client_cred), api_base_url=instance)
-    auth_url = mastodon.auth_request_url(redirect_uris=redirect_uri, scopes=["read"])
+    state = secrets.token_urlsafe(32)
+    auth_url = mastodon.auth_request_url(redirect_uris=redirect_uri, scopes=["read"], state=state)
 
     try:
         if headless:
@@ -186,7 +193,7 @@ def mastodon_auth(
             typer.echo(f"\nAuthorization URL (also opening in browser):\n\n  {auth_url}\n")
             typer.echo("Click 'Authorize' in your browser, then return here.\n")
             webbrowser.open(auth_url)
-            auth_code = wait_for_callback_desktop(port=port, expected_state=None)
+            auth_code = wait_for_callback_desktop(port=port, expected_state=state)
     except OAuthError as e:
         typer.echo(f"Error: {e.message}", err=True)
         raise typer.Exit(code=e.exit_code)

@@ -213,3 +213,69 @@ class TestConfigTomlUpdate:
             assert stat.S_IMODE(os.stat(client_cred).st_mode) == 0o600
         if user_cred.exists():
             assert stat.S_IMODE(os.stat(user_cred).st_mode) == 0o600
+
+
+def _free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _run_real_server_flow(tmp_path, paths):
+    """Run `auth mastodon` against the real callback server; a thread GETs `paths`.
+
+    Each entry of `paths` may hold `{state}`, replaced by the state the CLI sent.
+    Returns (result, log_in mock).
+    """
+    import threading
+    import time
+    import httpx
+
+    config = tmp_path / "config.toml"
+    config.write_text("")
+    MockMastodon, mock_instance = _mock_mastodon_class(tmp_path)
+    sent = {}
+
+    def fake_auth_request_url(*args, **kwargs):
+        sent["state"] = kwargs.get("state")
+        return "https://mastodon.example/oauth/authorize"
+
+    mock_instance.auth_request_url = fake_auth_request_url
+    real_log_in = mock_instance.log_in
+    mock_instance.log_in = MagicMock(side_effect=real_log_in)
+    port = _free_port()
+
+    def hit():
+        time.sleep(0.3)
+        for p in paths:
+            try:
+                httpx.get(f"http://127.0.0.1:{port}" + p.format(state=sent.get("state")), timeout=5)
+            except Exception:
+                pass
+
+    with (
+        patch("mastodon.Mastodon", MockMastodon),
+        patch("scholarposter.auth.cli.is_headless", return_value=False),
+        patch("scholarposter.auth.cli.webbrowser.open",
+              side_effect=lambda url: threading.Thread(target=hit, daemon=True).start()),
+        patch("scholarposter.auth.cli.wait_for_callback_desktop",
+              wraps=__import__("scholarposter.auth.callback", fromlist=["x"]).wait_for_callback_desktop),
+    ):
+        result = runner.invoke(auth_app, [
+            "mastodon", "--config", str(config), "--port", str(port),
+        ], input="https://fediscience.org\ny\n")
+    return result, mock_instance.log_in
+
+
+def test_wrong_state_rejected_real_server(tmp_path):
+    result, log_in = _run_real_server_flow(tmp_path, ["/callback?code=c&state=bad"])
+    assert result.exit_code != 0, result.output
+    log_in.assert_not_called()
+
+
+def test_favicon_ignored_real_server(tmp_path):
+    result, log_in = _run_real_server_flow(
+        tmp_path, ["/favicon.ico", "/callback?code=c&state={state}"])
+    assert result.exit_code == 0, result.output
+    assert log_in.call_args.kwargs["code"] == "c"
