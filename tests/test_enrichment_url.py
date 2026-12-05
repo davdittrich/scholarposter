@@ -64,6 +64,20 @@ class TestUnshortenUrl:
         assert result == "https://example.com/resolved"
 
     @respx.mock
+    def test_405_fallback_does_not_read_body(self):
+        """The GET fallback needs the final URL only; the body stays unread."""
+        read = []
+
+        def body():
+            read.append(1)
+            yield b"x" * 1000
+
+        respx.head("https://example.com/big").mock(return_value=httpx.Response(405))
+        respx.get("https://example.com/big").mock(return_value=httpx.Response(200, content=body()))
+        assert unshorten_url("https://example.com/big") == "https://example.com/big"
+        assert read == []
+
+    @respx.mock
     def test_head_and_get_both_fail_returns_original(self):
         """When HEAD returns 405 and GET also fails, return original URL."""
         respx.head("https://example.com/both-fail").mock(

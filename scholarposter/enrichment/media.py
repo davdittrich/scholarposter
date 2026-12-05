@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import time
 from typing import Optional
 
 import httpx
@@ -20,14 +21,20 @@ def resize_image(
 
     Raises on invalid image bytes (re-raises PIL exception).
     """
+    # Pillow's default MAX_IMAGE_PIXELS makes open() raise on a decompression bomb.
     img = Image.open(io.BytesIO(img_bytes))
+
+    # JPEG decodes at a reduced scale; other formats ignore draft().
+    img.draft("RGB", max_dims)
+    # Palette modes would resample with NEAREST, so convert those first.
+    if img.mode in ("P", "1"):
+        img = img.convert("RGB")
+    # Shrink before convert so convert never sees the full-size pixels.
+    img.thumbnail(max_dims, Image.Resampling.LANCZOS)
 
     # Convert to RGB for JPEG compatibility
     if img.mode not in ("RGB", "L"):
         img = img.convert("RGB")
-
-    # Resize to fit within max_dims while preserving aspect ratio
-    img.thumbnail(max_dims, Image.Resampling.LANCZOS)
 
     max_bytes = max_size_kb * 1024
     quality = 85
@@ -60,28 +67,47 @@ def convert_to_jpeg(img_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-def download_media(url: str, timeout: int = 30, max_bytes: int = 50_000_000) -> Optional[bytes]:
-    """Download media from a URL and return the raw bytes.
+def _fetch(url: str, max_bytes: int, timeout: float, accept: Optional[tuple[str, ...]]) -> Optional[bytes]:
+    """GET url as a stream and return the body, or None on any miss.
 
-    Checks Content-Length via HEAD before downloading. Discards responses
-    exceeding max_bytes (default 50MB). Returns None on timeout or error.
+    A miss is an HTTP error status, a Content-Type that does not start with
+    one of `accept` (None skips the check), a body over max_bytes (declared
+    or counted), or a total time over `timeout` seconds. httpx applies
+    `timeout` to each read, so the deadline is checked here between chunks.
     """
+    deadline = time.monotonic() + timeout
     try:
         with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-            # HEAD check for Content-Length before downloading
-            try:
-                head = client.head(url)
-                cl = int(head.headers.get("content-length", 0))
-                if cl > max_bytes:
+            with client.stream("GET", url) as resp:
+                resp.raise_for_status()
+                if accept is not None:
+                    ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+                    if not ctype.startswith(accept):
+                        return None
+                if int(resp.headers.get("content-length", 0)) > max_bytes:
                     return None
-            except (httpx.HTTPError, ValueError):
-                pass  # HEAD failed or no Content-Length; proceed with GET
-            response = client.get(url)
-            if len(response.content) > max_bytes:
-                return None
-            return response.content
-    except (httpx.TimeoutException, httpx.HTTPError, Exception):
+                body = bytearray()
+                for chunk in resp.iter_bytes():
+                    body += chunk
+                    if len(body) > max_bytes or time.monotonic() > deadline:
+                        return None
+                return bytes(body)
+    except (httpx.HTTPError, ValueError):
         return None
+
+
+def download_media(
+    url: str,
+    timeout: int = 30,
+    max_bytes: int = 50_000_000,
+    accept: Optional[tuple[str, ...]] = None,
+) -> Optional[bytes]:
+    """Download media from a URL and return the raw bytes.
+
+    Streams the body and stops at max_bytes (default 50MB) or after `timeout`
+    seconds in total. Returns None on any cap, deadline, status or type miss.
+    """
+    return _fetch(url, max_bytes, timeout, accept)
 
 
 def generate_card_thumbnail(title: str, subtitle: str, cfg: "ThumbnailFallbackConfig") -> bytes:

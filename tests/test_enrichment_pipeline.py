@@ -1,4 +1,5 @@
 """Tests for scholarposter.enrichment.pipeline"""
+import httpx
 import pytest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
@@ -8,11 +9,16 @@ from scholarposter.models import UnifiedPost, LinkEnrichment, LinkType
 from scholarposter.state import StateManager
 
 
-def _mock_html_client(html_text: str):
+def _mock_html_client(html_text: str, content_type: str = "text/html", status: int = 200):
     """Build a mock httpx.Client that streams the given HTML text."""
     mock_stream = MagicMock()
-    mock_stream.status_code = 200
-    mock_stream.iter_text.return_value = [html_text]
+    mock_stream.status_code = status
+    mock_stream.headers = {"content-type": content_type}
+    if status >= 400:
+        mock_stream.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "error", request=MagicMock(), response=MagicMock()
+        )
+    mock_stream.iter_bytes.return_value = [html_text.encode()]
     mock_stream_ctx = MagicMock()
     mock_stream_ctx.__enter__ = MagicMock(return_value=mock_stream)
     mock_stream_ctx.__exit__ = MagicMock(return_value=False)
@@ -66,7 +72,7 @@ class TestEnrichmentPipeline:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/paper"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client(html_text)),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": "Test Paper",
@@ -87,7 +93,7 @@ class TestEnrichmentPipeline:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://doi.org/10.1000/test"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={"title": None, "description": None, "image": None}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None),
@@ -121,7 +127,7 @@ class TestEnrichmentPipeline:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://doi.org/10.1000/cached"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={"title": None, "description": None, "image": None}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None),
@@ -156,7 +162,7 @@ class TestThumbnailDownload:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": "Paper", "description": None, "image": "https://example.com/thumb.jpg",
@@ -176,7 +182,7 @@ class TestThumbnailDownload:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": "Paper", "description": None, "image": "https://example.com/thumb.jpg",
@@ -232,7 +238,7 @@ class TestUrlJoinResolution:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": "Paper", "image": "/images/thumb.jpg",
@@ -255,7 +261,7 @@ class TestUrlJoinResolution:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": "Paper", "image": "https://cdn.example.com/thumb.jpg",
@@ -271,28 +277,18 @@ class TestUrlJoinResolution:
 
 class TestHtmlSizeGuard:
     def test_enrich_html_truncates_oversized_response(self, config, state):
-        """HTML responses exceeding _MAX_HTML_BYTES are truncated without crashing."""
+        """HTML responses exceeding _MAX_HTML_BYTES are skipped without crashing."""
         pipeline = EnrichmentPipeline(config=config, cache=state)
 
-        # Build a mock client that yields one chunk just over the (patched) limit
-        large_chunk = "x" * 1_001
-        mock_stream = MagicMock()
-        mock_stream.status_code = 200
-        mock_stream.iter_text.return_value = [large_chunk]
-        mock_stream_ctx = MagicMock()
-        mock_stream_ctx.__enter__ = MagicMock(return_value=mock_stream)
-        mock_stream_ctx.__exit__ = MagicMock(return_value=False)
-        mock_client = MagicMock()
-        mock_client.stream.return_value = mock_stream_ctx
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
+        # One chunk just over the (patched) limit
+        mock_client = _mock_html_client("x" * 1_001)
 
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client", return_value=mock_client),
+            patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
-            patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None),
+            patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None) as mock_body,
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
             patch("scholarposter.enrichment.pipeline._MAX_HTML_BYTES", 1_000),
             patch("scholarposter.enrichment.pipeline.logger") as mock_logger,
@@ -301,8 +297,9 @@ class TestHtmlSizeGuard:
             # Must not raise, must return a link
             result = pipeline.enrich(post)
             assert len(result.links) == 1
-            # Positive control: the sink sees the truncation warning
-            assert any("truncating" in c.args[0] for c in mock_logger.warning.call_args_list)
+            mock_body.assert_not_called()
+            # Positive control: the sink sees the skip warning
+            assert any("skipped" in c.args[0] for c in mock_logger.warning.call_args_list)
 
 
 class TestInputCaps:
@@ -333,7 +330,7 @@ class TestInputCaps:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client", return_value=_mock_html_client(body)),
+            patch("scholarposter.enrichment.media.httpx.Client", return_value=_mock_html_client(body)),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None) as mock_body,
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
@@ -342,21 +339,18 @@ class TestInputCaps:
             pipeline.enrich(make_post(urls=["https://example.com/paper"]))
         mock_body.assert_called_once()
         assert len(mock_body.call_args.args[0]) == 6_000_000
-        assert not any("truncating" in c.args[0] for c in mock_logger.warning.call_args_list)
+        assert not any("skipped" in c.args[0] for c in mock_logger.warning.call_args_list)
 
     def test_enrich_pdf_passes_caps_and_no_max_pages(self, config, state):
         mock_dl, mock_text = self._run_pdf(config, state)
-        mock_dl.assert_called_once_with(self._PDF_URL, timeout=30, max_bytes=500_000_000)
+        mock_dl.assert_called_once_with(self._PDF_URL, timeout=30, max_bytes=500_000_000,
+                                       accept=("application/pdf", "application/octet-stream"))
         mock_text.assert_called_once_with(b"%PDF-fake")
 
     def test_enrich_pdf_http_client_timeout_is_30(self, config, state):
-        """The real download_media runs; the httpx timeout stays per step (30), no total deadline."""
+        """The real download_media runs; the httpx per-step timeout is 30 (the total deadline is 30 too)."""
         pipeline = EnrichmentPipeline(config=config, cache=state)
-        mock_client = MagicMock()
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
-        mock_client.head.return_value.headers = {}
-        mock_client.get.return_value.content = b"%PDF-fake"
+        mock_client = _mock_html_client("%PDF-fake", content_type="application/pdf")
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value=self._PDF_URL),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/pdf"),
@@ -370,15 +364,13 @@ class TestInputCaps:
 
     def test_download_media_default_cap_stays_50mb(self):
         from scholarposter.enrichment.media import download_media
-        mock_client = MagicMock()
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
-        mock_client.head.return_value.headers = {"content-length": "50000001"}
-        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
+        over = _mock_html_client("ok")
+        over.stream.return_value.__enter__.return_value.headers["content-length"] = "50000001"
+        with patch("scholarposter.enrichment.media.httpx.Client", return_value=over):
             assert download_media("https://example.com/x.jpg") is None
-        mock_client.head.return_value.headers = {"content-length": "50000000"}
-        mock_client.get.return_value.content = b"ok"
-        with patch("scholarposter.enrichment.media.httpx.Client", return_value=mock_client):
+        at = _mock_html_client("ok")
+        at.stream.return_value.__enter__.return_value.headers["content-length"] = "50000000"
+        with patch("scholarposter.enrichment.media.httpx.Client", return_value=at):
             assert download_media("https://example.com/x.jpg") == b"ok"
 
 
@@ -404,7 +396,7 @@ class TestLinkTypeClassification:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/page"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={"title": None, "description": None, "image": None}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None),
@@ -419,7 +411,7 @@ class TestLinkTypeClassification:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/thing"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="application/octet-stream"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={"title": None, "description": None, "image": None}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value=None),
@@ -453,7 +445,7 @@ class TestCrossrefFieldSeparation:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://doi.org/10.1000/test"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html><head><title>OG Title</title></head></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": "OG Title", "description": "OG Desc", "image": None}),
@@ -475,7 +467,7 @@ class TestCrossrefFieldSeparation:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://doi.org/10.1000/test"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": None, "description": None, "image": None}),
@@ -599,7 +591,7 @@ class TestStage25ProgressiveGating:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/paper"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": "HTML Paper", "description": None, "image": None}),
@@ -626,7 +618,7 @@ class TestStage5GuardAmendment:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/p"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": None, "description": None, "image": None}),
@@ -657,7 +649,7 @@ class TestStage5GuardAmendment:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/p"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": None, "description": None, "image": None}),
@@ -684,7 +676,7 @@ class TestDownSetPersistence:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, *a, **k: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value="body"),
@@ -719,7 +711,7 @@ class TestEnrichmentMetadataFields:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/p"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": None, "description": None, "image": None}),
@@ -747,7 +739,7 @@ class TestEnrichmentMetadataFields:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/p"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
             patch("scholarposter.enrichment.pipeline.extract_body_text", return_value="body"),
@@ -777,7 +769,7 @@ class TestEnrichmentMetadataFields:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/p"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": None, "description": None, "image": None}),
@@ -798,7 +790,7 @@ class TestEnrichmentMetadataFields:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", return_value="https://example.com/p"),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=_mock_html_client("<html></html>")),
             patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={
                 "title": None, "description": None, "image": None}),
@@ -819,17 +811,7 @@ class TestHttpErrorGuard:
     """Discriminating: HTTP 4xx/5xx response bodies must not leak into description or summary."""
 
     def _mock_error_client(self, status_code: int, body: str = "403 Forbidden"):
-        mock_stream = MagicMock()
-        mock_stream.status_code = status_code
-        mock_stream.iter_text.return_value = [body]
-        mock_stream_ctx = MagicMock()
-        mock_stream_ctx.__enter__ = MagicMock(return_value=mock_stream)
-        mock_stream_ctx.__exit__ = MagicMock(return_value=False)
-        mock_client = MagicMock()
-        mock_client.stream.return_value = mock_stream_ctx
-        mock_client.__enter__ = MagicMock(return_value=mock_client)
-        mock_client.__exit__ = MagicMock(return_value=False)
-        return mock_client
+        return _mock_html_client(body, status=status_code)
 
     def test_403_response_body_not_stored_as_description(self, config, state):
         """Discriminating: OLD stores 403 body as og_description; NEW skips enrichment on HTTP error."""
@@ -837,7 +819,7 @@ class TestHttpErrorGuard:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=self._mock_error_client(403, "<p>403 Forbidden</p>")),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
         ):
@@ -853,7 +835,7 @@ class TestHttpErrorGuard:
         with (
             patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
             patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
-            patch("scholarposter.enrichment.pipeline.httpx.Client",
+            patch("scholarposter.enrichment.media.httpx.Client",
                   return_value=self._mock_error_client(500, "<p>Internal Server Error</p>")),
             patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
         ):
@@ -862,3 +844,48 @@ class TestHttpErrorGuard:
         link = result.links[0]
         assert link.description is None or "Internal Server Error" not in (link.description or "")
         assert link.body_text is None or "Internal Server Error" not in (link.body_text or "")
+
+
+def _serve(handler):
+    real = httpx.Client
+    return patch(
+        "scholarposter.enrichment.media.httpx.Client",
+        side_effect=lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
+    )
+
+
+class TestBoundedFetch:
+    def test_slow_stream_aborts_at_deadline(self):
+        """A drip that outlasts the total deadline stops; later chunks are never read."""
+        from scholarposter.enrichment.media import download_media
+
+        reads = []
+
+        def body():
+            for i in range(10):
+                reads.append(i)
+                yield b"x"
+
+        def clock():
+            # monotonic: 0 until chunk 2 has been read, then past the 30 s deadline
+            return 100.0 if len(reads) >= 2 else 0.0
+
+        handler = lambda request: httpx.Response(200, content=body())  # noqa: E731
+        with _serve(handler), patch("time.monotonic", side_effect=clock):
+            assert download_media("https://example.com/slow", timeout=30) is None
+        assert reads == [0, 1]
+
+    def test_non_html_get_body_not_extracted(self, config, state):
+        """An image/png GET must not reach extract_body_text."""
+        pipeline = EnrichmentPipeline(config=config, cache=state)
+        with (
+            patch("scholarposter.enrichment.pipeline.unshorten_url", side_effect=lambda u, **kw: u),
+            patch("scholarposter.enrichment.pipeline.detect_content_type", return_value="text/html"),
+            patch("scholarposter.enrichment.media.httpx.Client",
+                  return_value=_mock_html_client("PNGDATA", content_type="image/png")),
+            patch("scholarposter.enrichment.pipeline.extract_og_tags", return_value={}),
+            patch("scholarposter.enrichment.pipeline.extract_body_text", return_value="x") as mock_body,
+            patch("scholarposter.enrichment.pipeline.detect_dois", return_value=[]),
+        ):
+            pipeline.enrich(make_post(urls=["https://example.com/pic"]))
+        mock_body.assert_not_called()

@@ -26,7 +26,9 @@ def unshorten_url(url: str, timeout: int = 10, max_redirects: int = 5) -> str:
         ) as client:
             resp = client.head(url)
             if resp.status_code == 405:
-                resp = client.get(url)
+                # stream: read the headers, never the body
+                with client.stream("GET", url) as resp:
+                    return str(resp.url)
             return str(resp.url)
     except (httpx.TimeoutException, httpx.HTTPError, httpx.TransportError):
         return url
