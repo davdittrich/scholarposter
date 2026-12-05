@@ -35,6 +35,18 @@ def _head(text: str, max_bytes: int) -> str:
     return text if len(data) <= max_bytes else data[:max_bytes].decode("utf-8", errors="ignore")
 
 
+def _cut(text: str, max_chars: int) -> str:
+    """Cut text to at most max_chars at a space, ending in an ellipsis. The one owner of the length rule."""
+    if max_chars < 1:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    i = text.rfind(" ", 0, max_chars)
+    if i > 0:
+        return text[:i].rstrip() + "\u2026"
+    return text[: max_chars - 1] + "\u2026"
+
+
 def _fail(backend: str, reason: str) -> None:
     """Log why a backend gave no summary. The one owner of the failure message."""
     logger.warning("Summarizer: {} failed: {}", backend, reason)
@@ -298,10 +310,7 @@ def summarize_extractive(
             break
         full_text = _collect_sentences(lsa_summ(parser.document, nos), min_chars=0)
 
-    if len(full_text) > max_chars:
-        full_text = full_text[:max_chars - 1] + "\u2026"
-
-    return full_text.strip()
+    return _cut(full_text.strip(), max_chars)
 
 
 def summarize(
@@ -374,4 +383,4 @@ def summarize(
     if not result:
         return (None, None, None)
 
-    return (result[:max_chars], used_backend, usage)
+    return (_cut(result, max_chars), used_backend, usage)

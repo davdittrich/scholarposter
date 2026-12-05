@@ -839,3 +839,44 @@ class TestAgyFailureLogOwner:
             logger.remove(lid)
         assert out[:2] == ("ok", "agy")
         assert not any("failed" in m for m in messages), messages
+
+
+class TestCut:
+    """_cut owns the length rule: at most max_chars, word boundary, ends in an ellipsis."""
+
+    @pytest.mark.parametrize(
+        ("text", "n", "expected"),
+        [
+            ("abcd efg", 6, "abcd…"),
+            (" abcdef", 5, " abc…"),
+            ("abc", 1, "…"),
+            ("abc", 0, ""),
+            ("é" * 10, 5, "éééé…"),
+            ("ab  cdef", 5, "ab…"),
+        ],
+    )
+    def test_cases(self, text: str, n: int, expected: str) -> None:
+        from scholarposter.enrichment.summarizer import _cut
+        assert _cut(text, n) == expected
+
+    def test_text_that_fits_is_unchanged(self) -> None:
+        """Guard: len(s) <= max_chars returns s, through summarize()."""
+        config = SummarizationConfig(backends=["lemonade"], max_chars=3)
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="a b"):
+            text, _, _ = summarize("x", backends=["lemonade"], max_chars=3, prompt="Sum:", config=config)
+        assert text == "a b"
+
+    def test_summarize_cuts_at_word_boundary(self) -> None:
+        config = SummarizationConfig(backends=["lemonade"], max_chars=12)
+        with patch("scholarposter.enrichment.summarizer.summarize_lemonade", return_value="alpha beta gamma delta"):
+            text, _, _ = summarize("x", backends=["lemonade"], max_chars=12, prompt="Sum:", config=config)
+        assert text == "alpha beta…"
+
+    def test_extractive_cuts_at_word_boundary(self) -> None:
+        result = summarize_extractive(MULTI_SENTENCE_TEXT, max_sentences=10, max_chars=50)
+        assert result.endswith("…")
+        assert len(result) <= 50
+        kept = result[:-1]
+        k = MULTI_SENTENCE_TEXT.find(kept)
+        assert k >= 0
+        assert MULTI_SENTENCE_TEXT[k + len(kept)] == " "
