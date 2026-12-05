@@ -525,3 +525,57 @@ def test_audit_since_treats_naive_timestamp_as_utc(tmp_path):
     result = runner.invoke(app, ["audit", "--config", str(p), "--json", "--since", "2026-04-06"])
     assert result.exit_code == 0
     assert [json.loads(line)["toot_id"] for line in result.output.strip().splitlines()] == ["2"]
+
+
+# ---------------------------------------------------------------------------
+# P-ENG: engagement sync (mastodon-pxg.50 .51 .52)
+# ---------------------------------------------------------------------------
+
+def _eng_rec(toot_id, age_days=2, synced_at=None, likes=None):
+    from datetime import timedelta
+    ts = (datetime.now(timezone.utc) - timedelta(days=age_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {
+        "timestamp": ts, "toot_id": toot_id, "platform": "bluesky", "status": "posted",
+        "post_url": f"https://bsky.app/profile/did:plc:abc/post/{toot_id}",
+        "bluesky_likes": likes, "bluesky_reposts": likes, "engagement_synced_at": synced_at,
+    }
+
+
+def _eng_client(likes):
+    client = MagicMock()
+    client.app.bsky.feed.get_likes.return_value = MagicMock(likes=[object()] * likes, cursor=None)
+    client.app.bsky.feed.get_reposted_by.return_value = MagicMock(reposted_by=[], cursor=None)
+    return client
+
+
+def test_sync_skips_bad_line(tmp_path):
+    from scholarposter.audit.engagement import sync_engagement
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text(
+        json.dumps(_eng_rec("1")) + "\nnot json{\n" + json.dumps(_eng_rec("2")) + "\n"
+        + json.dumps(_eng_rec("3")) + "\n"
+    )
+    with patch("time.sleep"):
+        synced, _, errors = sync_engagement(audit, _eng_client(1), dry_run=False, force=False)
+    assert (synced, errors) == (3, 0)
+    lines = audit.read_text().splitlines()
+    assert "not json{" in lines and len(lines) == 4
+
+
+def test_zero_likes_resynced(tmp_path):
+    from scholarposter.audit.engagement import sync_engagement
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text(json.dumps(_eng_rec("1", age_days=2, synced_at="2026-01-01T00:00:00Z", likes=0)) + "\n")
+    with patch("time.sleep"):
+        synced, _, _ = sync_engagement(audit, _eng_client(4), dry_run=False, force=False)
+    assert synced == 1
+    assert json.loads(audit.read_text())["bluesky_likes"] == 4
+
+
+def test_fetch_sleeps_between_calls(tmp_path):
+    from scholarposter.audit.engagement import sync_engagement
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text("".join(json.dumps(_eng_rec(str(i))) + "\n" for i in range(3)))
+    with patch("time.sleep") as sleep:
+        sync_engagement(audit, _eng_client(1), dry_run=False, force=False)
+    assert [c.args for c in sleep.call_args_list] == [(0.2,), (0.2,)]

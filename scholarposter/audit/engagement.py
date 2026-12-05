@@ -3,10 +3,16 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Any
 from urllib.parse import urlparse
+
+from scholarposter.state import parse_utc, read_records
+
+RESYNC_WINDOW = timedelta(days=7)  # a post younger than this is re-synced every run
+API_PAUSE_S = 0.2  # fixed pause between Bluesky calls
 
 
 def parse_at_uri(post_url: Optional[str]) -> Optional[str]:
@@ -79,14 +85,14 @@ def _fetch_reposts(at_uri: str, client: Any) -> int:
     return total
 
 
-def _write_records_atomically(audit_path: Path, records: list[dict]) -> None:
+def _write_records_atomically(audit_path: Path, records: list[dict | str]) -> None:
     """Write records to a temp file then rename over audit_path.
 
     Verifies record count before rename.  Raises RuntimeError and deletes
     the temp file if the written count does not match.
     """
     tmp_path = audit_path.with_suffix(".jsonl.tmp")
-    content = "".join(json.dumps(r) + "\n" for r in records).encode("utf-8")
+    content = "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records).encode("utf-8")
     fd = os.open(str(tmp_path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
     try:
         os.write(fd, content)
@@ -129,14 +135,17 @@ def sync_engagement(
     if not audit_path.exists():
         return (0, 0, 0)
 
-    with open(audit_path) as f:
-        records = [json.loads(line) for line in f if line.strip()]
-
     synced = skipped = errors = 0
-    updated_records: list[dict] = []
+    updated_records: list[dict | str] = []
+    called = False
 
-    for rec in records:
-        outcome, updated_rec = _process_record(rec, client, force)
+    for rec in read_records(audit_path):
+        if isinstance(rec, str):  # a corrupt line: write it back verbatim
+            updated_records.append(rec)
+            skipped += 1
+            continue
+        outcome, updated_rec = _process_record(rec, client, force, pause=called)
+        called = called or outcome != "skipped"
         updated_records.append(updated_rec)
         if outcome == "synced":
             synced += 1
@@ -152,7 +161,7 @@ def sync_engagement(
 
 
 def _process_record(
-    rec: dict, client: Any, force: bool
+    rec: dict, client: Any, force: bool, pause: bool = False
 ) -> tuple[str, dict]:
     """Process one audit record.
 
@@ -166,9 +175,14 @@ def _process_record(
     if not post_url:
         return ("skipped", rec)
 
-    # Without --force, skip already-synced records
+    # Without --force, skip a synced record once its post is past the re-sync window
     if not force and rec.get("engagement_synced_at") is not None:
-        return ("skipped", rec)
+        ts = parse_utc(rec.get("timestamp"))
+        if ts is None or ts < datetime.now(timezone.utc) - RESYNC_WINDOW:
+            return ("skipped", rec)
+
+    if pause:
+        time.sleep(API_PAUSE_S)
 
     at_uri = parse_at_uri(post_url)
     if at_uri is None:
